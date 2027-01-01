@@ -489,7 +489,7 @@ textarea#speech-input:focus {
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.quick-chip:hover {
+.quick-chip:hover:not(:disabled) {
   background: var(--accent-soft);
   border-color: #acc8ec;
   color: var(--accent);
@@ -534,8 +534,10 @@ textarea#speech-input:focus {
 
 .primary-btn:disabled,
 .secondary-btn:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: not-allowed;
+  filter: grayscale(0.45);
+  box-shadow: none;
 }
 
 .secondary-btn {
@@ -873,6 +875,14 @@ select#breeze-style-select {
   color: var(--ink);
   font: inherit;
   font-size: 0.82rem;
+}
+
+select#breeze-voice-select:disabled,
+select#breeze-style-select:disabled,
+.quick-chip:disabled,
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 select#ai-voice-select {

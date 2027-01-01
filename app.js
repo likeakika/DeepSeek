@@ -6,7 +6,7 @@ import {
   createDaFeiYuMouth,
   detectGestureFromText,
   tokenizeSyllables,
-} from './lip-sync.js?v=9';
+} from './lip-sync.js?v=10';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -221,7 +221,10 @@ let mouthCtrl = null;
 let lifeCtrl = null;
 let modelReady = false;
 let previewGesture = 'idle';
-let activeEngine = 'kokoro'; // 'breeze' | 'kokoro'
+let activeEngine = 'breeze'; // 'breeze' | 'kokoro'
+let breezeConnected = false;
+let breezeProbed = false;
+let kokoroStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
 
 function setStatus(state, text) {
   statusText.textContent = text;
@@ -236,6 +239,45 @@ function updateGestureButtons(activeName) {
   }
 }
 
+function getReadyStatusText() {
+  if (activeEngine === 'breeze' && !breezeConnected) {
+    return '模型已就緒（尚未偵測到本機語音，發音按鍵已停用）';
+  }
+  return '藍色大肥魚已就緒，輸入任何文字就能說話';
+}
+
+function syncSpeakControlsState() {
+  const isBreeze = activeEngine === 'breeze';
+  breezeVoiceSelect.disabled = !breezeConnected;
+  breezeStyleSelect.disabled = !breezeConnected;
+
+  const canSpeak = modelReady && (!isBreeze || breezeConnected);
+  speakBtn.disabled = !canSpeak;
+  for (const chip of quickChips) {
+    chip.disabled = !canSpeak;
+  }
+
+  if (speechState.mode === 'idle') {
+    if (modelReady) {
+      setStatus('ready', getReadyStatusText());
+    }
+    if (isBreeze) {
+      if (!breezeProbed) {
+        speechHint.textContent = '正在偵測本機 Breeze 大肥魚語音服務；未偵測到時會暫時停用發音按鍵。';
+      } else if (breezeConnected) {
+        speechHint.textContent = '已連線本機 Breeze 大肥魚語音服務，輸入任何文字就能用大肥魚原聲發音！';
+      } else {
+        speechHint.textContent = '未偵測到本機 Breeze 語音服務，發音按鍵已停用。請先啟動本機腳本後點「偵測連線」，或切換至「🌐 瀏覽器 AI (Kokoro)」。';
+      }
+    } else {
+      speechHint.textContent =
+        kokoroStatus === 'ready'
+          ? '瀏覽器本地 AI 語音（Kokoro）已就緒，輸入任何句子都能即時合成發音。'
+          : '已切換至瀏覽器 AI (Kokoro)：首次發音會下載本地中文語音模型並快取，免安裝、零 Token。';
+    }
+  }
+}
+
 function setActiveEngine(engine) {
   activeEngine = engine === 'breeze' ? 'breeze' : 'kokoro';
   tabBreeze.setAttribute('aria-selected', String(activeEngine === 'breeze'));
@@ -243,11 +285,12 @@ function setActiveEngine(engine) {
   engineBreezePanel.hidden = activeEngine !== 'breeze';
   engineKokoroPanel.hidden = activeEngine !== 'kokoro';
   kokoroVoiceControls.hidden = activeEngine !== 'kokoro';
+  syncSpeakControlsState();
 }
 
 tabBreeze.addEventListener('click', () => {
   setActiveEngine('breeze');
-  checkBreezeHealth({ autoSwitch: false });
+  checkBreezeHealth({ autoSwitch: false, silent: false });
 });
 tabKokoro.addEventListener('click', () => setActiveEngine('kokoro'));
 
@@ -296,15 +339,7 @@ loader.load(
     modelReady = true;
 
     loadingOverlay.classList.add('hidden');
-    speakBtn.disabled = false;
-    setStatus('ready', '藍色大肥魚已就緒，輸入任何文字就能說話');
-
-    // Auto-connect to local Breeze when launched with ?engine=breeze (e.g. from start-windows.bat)
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('engine') === 'breeze') {
-      setActiveEngine('breeze');
-      checkBreezeHealth({ autoSwitch: true, silent: false });
-    }
+    syncSpeakControlsState();
     maybeAutoWarmCachedModel();
   },
   (xhr) => {
@@ -457,7 +492,7 @@ function stopSpeaking() {
   stopBtn.disabled = true;
   speakBtnLabel.textContent = '讓大肥魚說';
   updateGestureButtons(previewGesture);
-  if (modelReady) setStatus('ready', '藍色大肥魚已就緒，輸入任何文字就能說話');
+  if (modelReady) setStatus('ready', getReadyStatusText());
 }
 
 async function playNextAiChunk() {
@@ -537,7 +572,7 @@ async function playNextAiChunk() {
 // ---------------------------------------------------------------------------
 // 4. Local Breeze TTS 2 Engine (caiji12138 / Breeze-TTS-2.cpp /v1/audio/speech)
 // ---------------------------------------------------------------------------
-let breezeConnected = false;
+let breezeProbeSeq = 0;
 
 try {
   const savedUrl = localStorage.getItem('dafeiyu_breeze_url');
@@ -558,7 +593,9 @@ function setBreezeBadge(kind, badgeText, detailText) {
 }
 
 async function checkBreezeHealth({ autoSwitch = false, silent = false } = {}) {
+  const probeId = ++breezeProbeSeq;
   const base = getBreezeBaseUrl();
+  breezeCheckBtn.disabled = true;
   if (!silent) setBreezeBadge('loading', '偵測中', `正在連線 ${base}…`);
 
   const controller = new AbortController();
@@ -566,9 +603,12 @@ async function checkBreezeHealth({ autoSwitch = false, silent = false } = {}) {
   try {
     const res = await fetch(`${base}/health`, { signal: controller.signal });
     clearTimeout(timeout);
+    if (probeId !== breezeProbeSeq) return breezeConnected;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json();
+    if (!data || typeof data !== 'object') throw new Error('Invalid health payload');
     breezeConnected = true;
+    breezeProbed = true;
 
     const accel = data?.gpu ? 'GPU' : data?.backend || 'Local';
     setBreezeBadge('ready', '已連線', `本機 Breeze TTS 2 就緒（${accel} · ${data?.sample_rate || 24000} Hz）`);
@@ -576,7 +616,7 @@ async function checkBreezeHealth({ autoSwitch = false, silent = false } = {}) {
     // Populate live voice list from /v1/voices
     try {
       const vRes = await fetch(`${base}/v1/voices`);
-      if (vRes.ok) {
+      if (vRes.ok && probeId === breezeProbeSeq) {
         const vJson = await vRes.json();
         const list = Array.isArray(vJson) ? vJson : Array.isArray(vJson?.voices) ? vJson.voices : [];
         if (list.length > 0) {
@@ -601,22 +641,36 @@ async function checkBreezeHealth({ autoSwitch = false, silent = false } = {}) {
 
     if (autoSwitch) {
       setActiveEngine('breeze');
-      speechHint.textContent = '已自動偵測到本機 Breeze 大肥魚語音服務，輸入任意文字就能以大肥魚原聲發音！';
+    } else {
+      syncSpeakControlsState();
     }
     return true;
   } catch {
     clearTimeout(timeout);
+    if (probeId !== breezeProbeSeq) return breezeConnected;
     breezeConnected = false;
+    breezeProbed = true;
     if (!silent) {
       setBreezeBadge('error', '未啟動', `連不上 ${base}（請先在本機啟動 Breeze 並加上 --cors）`);
     } else {
       setBreezeBadge('', '未啟動', '若要使用大肥魚原聲，請先在本機啟動 Breeze 服務');
     }
+    syncSpeakControlsState();
     return false;
+  } finally {
+    if (probeId === breezeProbeSeq) {
+      breezeCheckBtn.disabled = false;
+    }
   }
 }
 
 breezeCheckBtn.addEventListener('click', () => checkBreezeHealth({ autoSwitch: false, silent: false }));
+breezeUrlInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    checkBreezeHealth({ autoSwitch: false, silent: false });
+  }
+});
 
 function concatInt16Buffers(chunks) {
   let totalBytes = 0;
@@ -642,7 +696,7 @@ function concatInt16Buffers(chunks) {
 
 async function speakWithBreeze(rawText) {
   const text = String(rawText || '').trim();
-  if (!text || !modelReady) return;
+  if (!text || !modelReady || !breezeConnected) return;
 
   unlockAudioContext();
   stopSpeaking();
@@ -691,6 +745,7 @@ async function speakWithBreeze(rawText) {
     }
 
     breezeConnected = true;
+    breezeProbed = true;
     setBreezeBadge('ready', '已連線', `本機 Breeze TTS 2（音色：${voice}）`);
 
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -777,9 +832,11 @@ async function speakWithBreeze(rawText) {
   } catch (err) {
     if (err?.name === 'AbortError' || reqId !== speechState.requestId) return;
     breezeConnected = false;
+    breezeProbed = true;
     setBreezeBadge('error', '連線失敗', '找不到本機 Breeze 服務（請確認已啟動並加 --cors）');
-    speechHint.textContent = `無法連線本機 Breeze（${err?.message || '網路錯誤'}）。您可以啟動本機腳本，或切換到「🌐 瀏覽器 AI (Kokoro)」直接使用！`;
     stopSpeaking();
+    syncSpeakControlsState();
+    speechHint.textContent = `無法連線本機 Breeze（${err?.message || '網路錯誤'}）。發音按鍵已停用，請啟動本機腳本後點「偵測連線」，或切換至「🌐 瀏覽器 AI (Kokoro)」。`;
   }
 }
 
@@ -787,7 +844,6 @@ async function speakWithBreeze(rawText) {
 // 5. Browser-Local Kokoro AI TTS Engine (Web Worker)
 // ---------------------------------------------------------------------------
 let kokoroWorker = null;
-let kokoroStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
 
 function setAiBadge(kind, badgeText, detailText, progressPct = null) {
   aiBadge.textContent = badgeText;
@@ -804,7 +860,7 @@ function setAiBadge(kind, badgeText, detailText, progressPct = null) {
 
 function ensureKokoroWorker() {
   if (kokoroWorker) return kokoroWorker;
-  kokoroWorker = new Worker('./kokoro-worker.js?v=9', { type: 'module' });
+  kokoroWorker = new Worker('./kokoro-worker.js?v=10', { type: 'module' });
   kokoroWorker.addEventListener('message', (e) => {
     const msg = e.data || {};
 
@@ -933,7 +989,12 @@ function speakWithKokoro(rawText) {
 }
 
 function speakCurrentInput(rawText) {
+  if (!modelReady) return;
   if (activeEngine === 'breeze') {
+    if (!breezeConnected) {
+      syncSpeakControlsState();
+      return;
+    }
     speakWithBreeze(rawText);
   } else {
     speakWithKokoro(rawText);
@@ -1076,6 +1137,12 @@ if (audioUpload) {
     audioUpload.value = '';
   });
 }
+
+// Default to Local Breeze engine and probe immediately so buttons stay disabled when Breeze is absent
+const startupParams = new URLSearchParams(window.location.search);
+const initialEngine = startupParams.get('engine') === 'kokoro' ? 'kokoro' : 'breeze';
+setActiveEngine(initialEngine);
+checkBreezeHealth({ autoSwitch: false, silent: initialEngine !== 'breeze' });
 
 // ---------------------------------------------------------------------------
 // 8. Animation Loop

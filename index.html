@@ -6,7 +6,7 @@
   <title>藍色大肥魚玩偶</title>
   <link rel="icon" type="image/webp" href="./resource/da-fei-yu.webp" />
   <meta name="description" content="藍色大肥魚 3D 互動玩偶，支援本機 Breeze TTS 2 大肥魚原聲與瀏覽器本地 Kokoro AI 中文語音合成、肢體動作與即時嘴型同步。" />
-  <link rel="stylesheet" href="./styles.css?v=9" />
+  <link rel="stylesheet" href="./styles.css?v=10" />
   <script type="importmap">
     {
       "imports": {
@@ -81,16 +81,16 @@
         </div>
 
         <div class="engine-tabs" role="tablist" aria-label="選擇語音合成引擎">
-          <button type="button" class="engine-tab" id="tab-breeze" data-engine="breeze" role="tab" aria-selected="false">
+          <button type="button" class="engine-tab" id="tab-breeze" data-engine="breeze" role="tab" aria-selected="true">
             🐟 本機大肥魚 (Breeze)
           </button>
-          <button type="button" class="engine-tab" id="tab-kokoro" data-engine="kokoro" role="tab" aria-selected="true">
+          <button type="button" class="engine-tab" id="tab-kokoro" data-engine="kokoro" role="tab" aria-selected="false">
             🌐 瀏覽器 AI (Kokoro)
           </button>
         </div>
 
         <!-- Kokoro Browser-Local Status & Controls -->
-        <div id="engine-kokoro-panel">
+        <div id="engine-kokoro-panel" hidden>
           <div class="ai-status-box" id="ai-status-box">
             <div class="ai-status-row">
               <span class="ai-badge" id="ai-badge">尚未載入</span>
@@ -103,11 +103,11 @@
         </div>
 
         <!-- Local Breeze TTS 2 (caiji12138 / dafeiyu.breeze) Controls -->
-        <div id="engine-breeze-panel" hidden>
+        <div id="engine-breeze-panel">
           <div class="ai-status-box" id="breeze-status-box">
             <div class="ai-status-row">
-              <span class="ai-badge" id="breeze-badge">未連線</span>
-              <span class="ai-detail" id="breeze-detail">本機 Breeze TTS 2（dafeiyu.breeze 音色）</span>
+              <span class="ai-badge" id="breeze-badge">偵測中</span>
+              <span class="ai-detail" id="breeze-detail">正在偵測本機 Breeze TTS 2（127.0.0.1:8080）…</span>
             </div>
           </div>
 
@@ -120,7 +120,7 @@
           <div class="voice-controls-row">
             <div class="control-group">
               <label for="breeze-voice-select">Breeze 音色檔</label>
-              <select id="breeze-voice-select">
+              <select id="breeze-voice-select" disabled>
                 <option value="dafeiyu">dafeiyu（大肥魚預設）</option>
                 <option value="dsh_voice">dsh_voice</option>
                 <option value="dsh_voice_clear">dsh_voice_clear</option>
@@ -140,7 +140,7 @@
             </div>
             <div class="control-group">
               <label for="breeze-style-select">語氣演繹</label>
-              <select id="breeze-style-select">
+              <select id="breeze-style-select" disabled>
                 <option value="自然、清晰、口语化，语速适中">日常自然</option>
                 <option value="明亮甜美，略带慵懒和一点俏皮傲娇的语气">慵懶傲嬌（大肥魚）</option>
                 <option value="开心活泼，语速轻快，充满元气">開心活潑</option>
@@ -172,13 +172,13 @@
         >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？</textarea>
 
         <div class="quick-lines" role="group" aria-label="範例台詞">
-          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？">揮手打招呼</button>
-          <button type="button" class="quick-chip" data-text="白米飯最好吃了！再給我盛一碗熱騰騰的大白飯吧！">開心吃白飯</button>
-          <button type="button" class="quick-chip" data-text="喂！我才不是胖，我只是看起來比較有份量的藍色鯨魚娘！">叉腰反駁</button>
-          <button type="button" class="quick-chip" data-text="嗯，你昨天晚上幹什麼了？怎麼把自己搞得那麼累呢？">思考歪頭</button>
+          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？" disabled>揮手打招呼</button>
+          <button type="button" class="quick-chip" data-text="白米飯最好吃了！再給我盛一碗熱騰騰的大白飯吧！" disabled>開心吃白飯</button>
+          <button type="button" class="quick-chip" data-text="喂！我才不是胖，我只是看起來比較有份量的藍色鯨魚娘！" disabled>叉腰反駁</button>
+          <button type="button" class="quick-chip" data-text="嗯，你昨天晚上幹什麼了？怎麼把自己搞得那麼累呢？" disabled>思考歪頭</button>
         </div>
 
-        <div class="voice-controls-row" id="kokoro-voice-controls">
+        <div class="voice-controls-row" id="kokoro-voice-controls" hidden>
           <div class="control-group">
             <label for="ai-voice-select">Kokoro 女聲音色</label>
             <select id="ai-voice-select">
@@ -211,7 +211,7 @@
             <span>停止</span>
           </button>
         </div>
-        <p class="helper-note" id="speech-hint">首次使用瀏覽器 AI 會下載本地模型並快取；若本機已啟動 Breeze (127.0.0.1:8080) 則會自動連線大肥魚原聲。</p>
+        <p class="helper-note" id="speech-hint">正在偵測本機 Breeze 大肥魚語音服務；未偵測到時會暫時停用發音按鍵，可點「偵測連線」或切換至「🌐 瀏覽器 AI (Kokoro)」。</p>
       </div>
 
       <div class="panel-section">
@@ -260,6 +260,6 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>
