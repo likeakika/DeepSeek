@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  createCharacterAnimator,
   createDaFeiYuMouth,
-  createIdleLife,
+  detectGestureFromText,
   estimateSpeechSeconds,
   tokenizeSyllables,
 } from './lip-sync.js';
@@ -35,6 +36,7 @@ const bgmToggle = document.getElementById('bgm-toggle');
 const viewButtons = [...document.querySelectorAll('.view-tools button')];
 const quickChips = [...document.querySelectorAll('.quick-chip')];
 const clipButtons = [...document.querySelectorAll('.clip-btn')];
+const audioUpload = document.getElementById('audio-upload');
 
 // ---------------------------------------------------------------------------
 // 1. Three.js Studio Scene (Yoga2-style lighting + RoomEnvironment)
@@ -227,9 +229,13 @@ loader.load(
       }
     });
 
-    // Center horizontally and place feet cleanly on y = 0
+    // Center horizontally on Hips (so WhaleTail doesn't push her forward) and ground feet at y = 0
+    model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
-    const center = box.getCenter(new THREE.Vector3());
+    const hips = model.getObjectByName('Hips');
+    const center = hips
+      ? hips.getWorldPosition(new THREE.Vector3())
+      : box.getCenter(new THREE.Vector3());
     model.position.x -= center.x;
     model.position.z -= center.z;
     model.position.y -= box.min.y;
@@ -253,7 +259,8 @@ loader.load(
     Object.assign(camState, VIEW_PRESETS.front);
 
     mouthCtrl = createDaFeiYuMouth(model);
-    lifeCtrl = createIdleLife(model);
+    lifeCtrl = createCharacterAnimator(model, THREE);
+    lifeCtrl.update(performance.now() / 1000, 1.0, false, 0, 0);
     modelReady = true;
 
     loadingOverlay.classList.add('hidden');
@@ -418,6 +425,7 @@ function speakText(rawText) {
   speechState.cues = cues;
   speechState.rate = rate;
   speechState.startedAt = performance.now() / 1000;
+  if (lifeCtrl) lifeCtrl.setGesture(detectGestureFromText(text));
 
   showBubble(text);
   stopBtn.disabled = false;
@@ -501,8 +509,10 @@ function speakText(rawText) {
   }
 }
 
-// Built-in MP3 clip player with real-time Web Audio API lip-sync
-function playBuiltInClip(src, label, btnEl) {
+// Built-in or uploaded audio clip player with real-time Web Audio API lip-sync & gestures
+let uploadedObjectUrl = null;
+
+function playAudioClip(src, label, btnEl = null, gesture = 'explain') {
   if (!modelReady) return;
   stopSpeaking();
 
@@ -512,6 +522,7 @@ function playBuiltInClip(src, label, btnEl) {
   speechState.clipAudio = audio;
   speechState.mode = 'clip';
   speechState.startedAt = performance.now() / 1000;
+  if (lifeCtrl) lifeCtrl.setGesture(gesture || detectGestureFromText(label));
 
   if (ctx && analyser) {
     try {
@@ -524,8 +535,8 @@ function playBuiltInClip(src, label, btnEl) {
     }
   }
 
-  btnEl.classList.add('active');
-  showBubble(`🎵 播放大肥魚語音：${label}`);
+  if (btnEl) btnEl.classList.add('active');
+  showBubble(label);
   stopBtn.disabled = false;
   setStatus('speaking', `正在播放：${label}`);
 
@@ -587,7 +598,18 @@ for (const chip of quickChips) {
 
 for (const btn of clipButtons) {
   btn.addEventListener('click', () => {
-    playBuiltInClip(btn.dataset.src, btn.dataset.label, btn);
+    playAudioClip(btn.dataset.src, btn.dataset.label, btn, btn.dataset.gesture || 'explain');
+  });
+}
+
+if (audioUpload) {
+  audioUpload.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (uploadedObjectUrl) URL.revokeObjectURL(uploadedObjectUrl);
+    uploadedObjectUrl = URL.createObjectURL(file);
+    playAudioClip(uploadedObjectUrl, `🎵 ${file.name}`, null, 'explain');
+    audioUpload.value = '';
   });
 }
 
@@ -629,21 +651,26 @@ function animate(tsMs = performance.now()) {
   applyCamera(dt);
 
   const isSpeaking = speechState.mode !== 'idle';
-  if (lifeCtrl) lifeCtrl.update(now, isSpeaking);
+  const elapsed = isSpeaking ? Math.max(0, now - speechState.startedAt) : 0;
+  let audioRms = 0;
 
   if (mouthCtrl) {
-    const elapsed = Math.max(0, now - speechState.startedAt);
     if (speechState.mode === 'tts') {
       mouthCtrl.updateFromText(true, elapsed, speechState.cues, speechState.rate, dt);
     } else if (speechState.mode === 'clip') {
-      const rms = readAudioRms();
-      mouthCtrl.updateFromAudioLevel(true, rms, elapsed, dt);
+      audioRms = readAudioRms();
+      mouthCtrl.updateFromAudioLevel(true, audioRms, elapsed, dt);
     } else {
       mouthCtrl.updateFromText(false, 0, [], 1, dt);
     }
     if (visemeNow.textContent !== mouthCtrl.label) {
       visemeNow.textContent = mouthCtrl.label;
     }
+  }
+
+  if (lifeCtrl) {
+    const energy = speechState.mode === 'clip' ? Math.min(1, audioRms * 5.2 + 0.35) : 0.85;
+    lifeCtrl.update(now, dt, isSpeaking, elapsed, energy);
   }
 
   renderer.render(scene, camera);

@@ -1,5 +1,5 @@
-// Lip-sync & idle life motion modeled directly on Yoga2's da-fei-yu-voice contract:
-// Morph target verified bounds for da-fei-yu.glb:
+// Lip-sync & expressive body gesture animator for da-fei-yu.glb
+// Morph target verified bounds (Yoga2 da-fei-yu-voice contract):
 //   mouthOpen:   0 .. 0.80  (aa)
 //   mouthClosed: 0 .. 1.00  (1 when silent, eases to 0 while speaking)
 //   viseme_ee:   0 .. 0.55  (ee)
@@ -82,9 +82,19 @@ export function estimateSpeechSeconds(text = '', rate = 1) {
 }
 
 /**
+ * Picks a natural gesture style based on keywords / tone of the spoken sentence.
+ */
+export function detectGestureFromText(text = '') {
+  const s = String(text);
+  if (/你好|嗨|哈囉|早安|晚安|拜拜|hello|hi\b|魚片/i.test(s)) return 'wave';
+  if (/胖|才不是|喂|哼|鬼混|生氣|不准|討厭|笨/.test(s)) return 'sassy';
+  if (/飯|吃|開心|喜歡|愛|抱|加油|好耶|棒|！|!/.test(s)) return 'happy';
+  if (/嗎|呢|什麼|怎麼|為什麼|？|\?|想|累/.test(s)) return 'think';
+  return 'explain';
+}
+
+/**
  * Yoga2-style mouth morph controller for da-fei-yu.glb.
- * Drives ONE single vowel viseme at a time within verified bounds,
- * eases mouthClosed cleanly, and rests on a gentle smile.
  */
 export function createDaFeiYuMouth(model) {
   const morphMeshes = [];
@@ -136,7 +146,6 @@ export function createDaFeiYuMouth(model) {
       return activeLabel;
     },
 
-    /** Update mouth from text syllables while Web Speech API is speaking. */
     updateFromText(speaking, elapsedSec, cues, rate, dt) {
       if (!speaking || !cues.length) {
         activeLabel = VISEME_LABELS.rest;
@@ -167,7 +176,6 @@ export function createDaFeiYuMouth(model) {
         return;
       }
 
-      // Natural syllable envelope: open quickly, peak in middle, close gently
       const env = Math.sin(clamp(localU, 0, 1) * Math.PI);
       const strength = clamp((0.32 + 0.68 * env) * (cue.emphasis ? 1.12 : 0.92), 0, 1);
       const target = {
@@ -196,22 +204,20 @@ export function createDaFeiYuMouth(model) {
       lerpTo(target, dt);
     },
 
-    /** Update mouth from real-time Web Audio amplitude (for built-in MP3 voice clips). */
     updateFromAudioLevel(playing, rms, elapsedSec, dt) {
       if (!playing) {
         activeLabel = VISEME_LABELS.rest;
         lerpTo({ mouthOpen: 0, mouthClosed: 1, viseme_ee: 0, viseme_oh: 0, viseme_ou: 0, mouthSmile: 0.34 }, dt);
         return;
       }
-      const level = clamp((rms - 0.015) * 4.4, 0, 1);
-      if (level < 0.08) {
+      const level = clamp((rms - 0.012) * 4.8, 0, 1);
+      if (level < 0.07) {
         activeLabel = VISEME_LABELS.rest;
         lerpTo({ mouthOpen: 0, mouthClosed: 0.78, viseme_ee: 0, viseme_oh: 0, viseme_ou: 0, mouthSmile: 0.24 }, dt);
         return;
       }
 
-      // Gently alternate between aa / ee / oh / ou on syllable beats so MP3 lip-sync looks expressive
-      const phase = Math.floor(elapsedSec * 5.2) % 4;
+      const phase = Math.floor(elapsedSec * 5.4) % 4;
       const target = {
         mouthOpen: 0,
         mouthClosed: 0,
@@ -238,71 +244,199 @@ export function createDaFeiYuMouth(model) {
   };
 }
 
-/**
- * Yoga2-style subtle breathing, balance, head drift, and WhaleTail sway.
- */
+// ---------------------------------------------------------------------------
+// Expressive Body & Arm Gesture Animator (Model-space quaternion bone aiming)
+// ---------------------------------------------------------------------------
 const RAD = Math.PI / 180;
 const wave = (t, period, phase = 0) => Math.sin((2 * Math.PI * t) / period + phase);
 
-export function createIdleLife(model) {
-  const boneNames = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'RightShoulder', 'WhaleTail'];
+export function createCharacterAnimator(model, THREE) {
+  const names = [
+    'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'WhaleTail',
+    'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand',
+    'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand',
+  ];
   const bones = new Map();
-  const baseRot = new Map();
+  const restQuat = new Map();
+  const restRot = new Map();
 
-  for (const name of boneNames) {
-    const bone = model.getObjectByName(name);
-    if (bone) {
-      bones.set(name, bone);
-      baseRot.set(name, bone.rotation.clone());
+  for (const name of names) {
+    const b = model.getObjectByName(name);
+    if (b) {
+      bones.set(name, b);
+      restQuat.set(name, b.quaternion.clone());
+      restRot.set(name, b.rotation.clone());
+    }
+  }
+
+  // Record child bone local direction for exact shortest-arc aiming
+  const limbPairs = [
+    ['LeftArm', 'LeftForeArm'],
+    ['LeftForeArm', 'LeftHand'],
+    ['RightArm', 'RightForeArm'],
+    ['RightForeArm', 'RightHand'],
+  ];
+  const localAxis = new Map();
+  const restParentDir = new Map();
+  for (const [parentName, childName] of limbPairs) {
+    const p = bones.get(parentName);
+    const c = bones.get(childName);
+    if (p && c) {
+      const axis = c.position.lengthSq() > 1e-8 ? c.position.clone().normalize() : new THREE.Vector3(0, 1, 0);
+      localAxis.set(parentName, axis);
+      restParentDir.set(parentName, axis.clone().applyQuaternion(restQuat.get(parentName)).normalize());
+    }
+  }
+
+  const tmpParentWorldQ = new THREE.Quaternion();
+  const tmpInvParentQ = new THREE.Quaternion();
+  const tmpDeltaQ = new THREE.Quaternion();
+  const tmpTargetLocal = new THREE.Vector3();
+
+  function aimBone(boneName, targetWorldDir) {
+    const bone = bones.get(boneName);
+    const baseDir = restParentDir.get(boneName);
+    const baseQ = restQuat.get(boneName);
+    if (!bone || !bone.parent || !baseDir || !baseQ) return;
+
+    bone.parent.updateMatrixWorld(true);
+    bone.parent.getWorldQuaternion(tmpParentWorldQ);
+    tmpInvParentQ.copy(tmpParentWorldQ).invert();
+    tmpTargetLocal.copy(targetWorldDir).normalize().applyQuaternion(tmpInvParentQ).normalize();
+
+    tmpDeltaQ.setFromUnitVectors(baseDir, tmpTargetLocal);
+    bone.quaternion.copy(tmpDeltaQ).multiply(baseQ);
+    bone.updateMatrixWorld(true);
+  }
+
+  // Smoothed arm direction states (model space: +X left, -X right, +Y up, +Z front)
+  const cur = {
+    lUpper: new THREE.Vector3(0.26, -0.95, 0.06).normalize(),
+    lFore: new THREE.Vector3(0.14, -0.92, 0.30).normalize(),
+    rUpper: new THREE.Vector3(-0.26, -0.95, 0.06).normalize(),
+    rFore: new THREE.Vector3(-0.14, -0.92, 0.30).normalize(),
+  };
+
+  const goal = {
+    lUpper: cur.lUpper.clone(),
+    lFore: cur.lFore.clone(),
+    rUpper: cur.rUpper.clone(),
+    rFore: cur.rFore.clone(),
+  };
+
+  let activeGesture = 'explain';
+
+  function computeArmGoals(t, speaking, speakElapsed, energy) {
+    const sway = wave(t, 4.5);
+    if (!speaking) {
+      // Relaxed natural standing pose (arms resting gently beside skirt, elbows softly curved)
+      goal.lUpper.set(0.25 + 0.02 * sway, -0.96, 0.06);
+      goal.lFore.set(0.12, -0.92, 0.32 + 0.03 * sway);
+      goal.rUpper.set(-0.25 - 0.02 * sway, -0.96, 0.06);
+      goal.rFore.set(-0.12, -0.92, 0.32 + 0.03 * sway);
+      return;
+    }
+
+    const e = clamp(energy, 0.35, 1.0);
+    const beat1 = Math.sin(speakElapsed * 4.4);
+    const beat2 = Math.sin(speakElapsed * 3.1 + 1.2);
+
+    // After ~3.5 seconds of an intro gesture like wave, transition smoothly into conversational explain
+    const style = activeGesture === 'wave' && speakElapsed > 3.2 ? 'explain' : activeGesture;
+
+    if (style === 'wave') {
+      // Cheerful right-hand wave!
+      const waveSwing = Math.sin(speakElapsed * 7.5) * 0.28;
+      goal.rUpper.set(-0.62, -0.18, 0.36);
+      goal.rFore.set(-0.28 + waveSwing, 0.88, 0.34);
+      // Left hand relaxed near waist
+      goal.lUpper.set(0.28, -0.94, 0.12);
+      goal.lFore.set(0.08, -0.78, 0.56);
+    } else if (style === 'happy') {
+      // Joyful upbeat both-hands gesture near chest
+      const bounce = Math.sin(speakElapsed * 6.2) * 0.14 * e;
+      goal.lUpper.set(0.32, -0.82, 0.26);
+      goal.lFore.set(0.14 + 0.10 * beat2, 0.18 + bounce, 0.90);
+      goal.rUpper.set(-0.32, -0.82, 0.26);
+      goal.rFore.set(-0.14 - 0.10 * beat1, 0.18 - bounce, 0.90);
+    } else if (style === 'sassy') {
+      // Right hand on hip, left hand gesturing emphatically!
+      goal.rUpper.set(-0.56, -0.72, 0.10);
+      goal.rFore.set(0.42, -0.62, 0.38);
+      goal.lUpper.set(0.34, -0.80, 0.28);
+      goal.lFore.set(0.12 + 0.18 * beat1, -0.05 + 0.18 * beat2 * e, 0.92);
+    } else if (style === 'think') {
+      // Right hand raised thoughtfully near chin, left hand relaxed forward
+      goal.rUpper.set(-0.26, -0.58, 0.52);
+      goal.rFore.set(0.24, 0.68 + 0.08 * beat2, 0.64);
+      goal.lUpper.set(0.26, -0.92, 0.14);
+      goal.lFore.set(0.05, -0.68, 0.68);
+    } else {
+      // Conversational explain: expressive alternating hand gestures
+      goal.lUpper.set(0.30, -0.86, 0.18 + 0.08 * beat2);
+      goal.lFore.set(0.16 + 0.14 * beat2, -0.18 + 0.22 * beat1 * e, 0.90);
+      goal.rUpper.set(-0.30, -0.86, 0.18 - 0.08 * beat1);
+      goal.rFore.set(-0.16 - 0.14 * beat1, -0.18 - 0.20 * beat2 * e, 0.90);
     }
   }
 
   return {
-    update(t, speaking) {
+    setGesture(name) {
+      activeGesture = name || 'explain';
+    },
+
+    update(t, dt, speaking, speakElapsed = 0, energy = 0.8) {
       const breath = wave(t, 4.5);
       const inhale = (breath + 1) / 2;
       const speakBoost = speaking ? 1 : 0;
 
+      // Torso breathing & subtle conversational lean
       const spine1 = bones.get('Spine1');
       if (spine1) {
-        const b = baseRot.get('Spine1');
-        spine1.rotation.set(b.x - 2.0 * RAD * inhale, b.y, b.z);
+        const b = restRot.get('Spine1');
+        const talkLean = speaking ? 2.2 * RAD * (0.5 + 0.5 * Math.sin(speakElapsed * 2.2)) : 0;
+        const talkTwist = speaking ? 2.8 * RAD * Math.sin(speakElapsed * 1.7) : 0;
+        spine1.rotation.set(b.x - 2.0 * RAD * inhale + talkLean, b.y + talkTwist, b.z);
       }
 
       const hips = bones.get('Hips');
       if (hips) {
-        const b = baseRot.get('Hips');
-        hips.rotation.set(b.x, b.y + 1.2 * RAD * wave(t, 7.3, 0.7), b.z + 0.8 * RAD * wave(t, 7.3, 0.7));
+        const b = restRot.get('Hips');
+        hips.rotation.set(b.x, b.y + 1.4 * RAD * wave(t, 7.3, 0.7), b.z + 0.9 * RAD * wave(t, 7.3, 0.7));
       }
 
-      const leftSh = bones.get('LeftShoulder');
-      if (leftSh) {
-        const b = baseRot.get('LeftShoulder');
-        leftSh.rotation.set(b.x, b.y, b.z + 1.6 * RAD * inhale);
-      }
-
-      const rightSh = bones.get('RightShoulder');
-      if (rightSh) {
-        const b = baseRot.get('RightShoulder');
-        rightSh.rotation.set(b.x, b.y, b.z - 1.6 * RAD * inhale);
-      }
-
+      // Head nods & expressive tilts
       const head = bones.get('Head');
       if (head) {
-        const b = baseRot.get('Head');
-        const nod = (1.1 + 1.8 * speakBoost) * RAD * (0.6 * wave(t, speaking ? 1.8 : 6.7, 2.1) + 0.4 * breath);
-        const turn = (1.8 + 1.4 * speakBoost) * RAD * wave(t, speaking ? 3.2 : 9.1, 1.3);
-        const tilt = (0.9 + 1.2 * speakBoost) * RAD * wave(t, speaking ? 2.6 : 8.3, 0.4);
+        const b = restRot.get('Head');
+        const styleTilt = speaking && activeGesture === 'think' ? 6.5 * RAD : speaking && activeGesture === 'sassy' ? -5.5 * RAD : 0;
+        const nod = (1.1 + 2.4 * speakBoost) * RAD * (0.6 * wave(t, speaking ? 1.5 : 6.7, 2.1) + 0.4 * breath);
+        const turn = (1.8 + 2.0 * speakBoost) * RAD * wave(t, speaking ? 2.8 : 9.1, 1.3);
+        const tilt = (0.9 + 1.4 * speakBoost) * RAD * wave(t, speaking ? 2.4 : 8.3, 0.4) + styleTilt;
         head.rotation.set(b.x + nod, b.y + turn, b.z + tilt);
       }
 
+      // WhaleTail lively sway
       const tail = bones.get('WhaleTail');
       if (tail) {
-        const b = baseRot.get('WhaleTail');
-        const tailAmp = speaking ? 9.0 : 4.2;
-        const tailPeriod = speaking ? 1.3 : 3.4;
+        const b = restRot.get('WhaleTail');
+        const tailAmp = speaking ? (activeGesture === 'happy' ? 12.0 : 8.5) : 4.2;
+        const tailPeriod = speaking ? (activeGesture === 'happy' ? 0.95 : 1.35) : 3.4;
         tail.rotation.set(b.x + 1.5 * RAD * wave(t, tailPeriod * 1.4), b.y + tailAmp * RAD * wave(t, tailPeriod), b.z);
       }
+
+      // Smoothly aim upper arms & forearms
+      computeArmGoals(t, speaking, speakElapsed, energy);
+      const k = 1 - Math.exp(-dt * (speaking ? 7.5 : 5.0));
+      cur.lUpper.lerp(goal.lUpper, k).normalize();
+      cur.lFore.lerp(goal.lFore, k).normalize();
+      cur.rUpper.lerp(goal.rUpper, k).normalize();
+      cur.rFore.lerp(goal.rFore, k).normalize();
+
+      aimBone('LeftArm', cur.lUpper);
+      aimBone('LeftForeArm', cur.lFore);
+      aimBone('RightArm', cur.rUpper);
+      aimBone('RightForeArm', cur.rFore);
     },
   };
 }

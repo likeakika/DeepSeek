@@ -638,6 +638,47 @@ input[type="range"] {
   color: #fff;
 }
 
+.upload-row {
+  margin-top: 10px;
+}
+
+.upload-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1.5px dashed #b4cae2;
+  background: #f7fbff;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.upload-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.credit-note {
+  margin: 10px 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.credit-note a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.credit-note a:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 960px) {
   .workspace {
     grid-template-columns: 1fr;
