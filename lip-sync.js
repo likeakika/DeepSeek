@@ -330,53 +330,53 @@ export function createCharacterAnimator(model, THREE) {
     const sway = wave(t, 4.5);
     if (!speaking) {
       // Relaxed natural standing pose (arms resting gently beside skirt, elbows softly curved)
-      goal.lUpper.set(0.25 + 0.02 * sway, -0.96, 0.06);
-      goal.lFore.set(0.12, -0.92, 0.32 + 0.03 * sway);
-      goal.rUpper.set(-0.25 - 0.02 * sway, -0.96, 0.06);
-      goal.rFore.set(-0.12, -0.92, 0.32 + 0.03 * sway);
+      goal.lUpper.set(0.24 + 0.03 * sway, -0.96, 0.07);
+      goal.lFore.set(0.10, -0.92, 0.34 + 0.04 * sway);
+      goal.rUpper.set(-0.24 - 0.03 * sway, -0.96, 0.07);
+      goal.rFore.set(-0.10, -0.92, 0.34 + 0.04 * sway);
       return;
     }
 
-    const e = clamp(energy, 0.35, 1.0);
-    const beat1 = Math.sin(speakElapsed * 4.4);
-    const beat2 = Math.sin(speakElapsed * 3.1 + 1.2);
+    const e = clamp(energy, 0.55, 1.0);
+    const beat1 = Math.sin(speakElapsed * 5.2);
+    const beat2 = Math.sin(speakElapsed * 3.6 + 1.1);
 
-    // After ~3.5 seconds of an intro gesture like wave, transition smoothly into conversational explain
-    const style = activeGesture === 'wave' && speakElapsed > 3.2 ? 'explain' : activeGesture;
+    // After ~4.5 seconds of an intro wave during long speech, transition smoothly into lively explain
+    const style = activeGesture === 'wave' && speakElapsed > 4.5 ? 'explain' : activeGesture;
 
     if (style === 'wave') {
-      // Cheerful right-hand wave!
-      const waveSwing = Math.sin(speakElapsed * 7.5) * 0.28;
-      goal.rUpper.set(-0.62, -0.18, 0.36);
-      goal.rFore.set(-0.28 + waveSwing, 0.88, 0.34);
-      // Left hand relaxed near waist
-      goal.lUpper.set(0.28, -0.94, 0.12);
-      goal.lFore.set(0.08, -0.78, 0.56);
+      // Big cheerful overhead wave with right hand!
+      const waveSwing = Math.sin(speakElapsed * 8.2) * 0.55;
+      goal.rUpper.set(-0.78, 0.52, 0.32);
+      goal.rFore.set(-0.25 + waveSwing, 0.92, 0.24);
+      // Left hand placed playfully near waist
+      goal.lUpper.set(0.55, -0.78, 0.16);
+      goal.lFore.set(-0.32, -0.58, 0.68);
     } else if (style === 'happy') {
-      // Joyful upbeat both-hands gesture near chest
-      const bounce = Math.sin(speakElapsed * 6.2) * 0.14 * e;
-      goal.lUpper.set(0.32, -0.82, 0.26);
-      goal.lFore.set(0.14 + 0.10 * beat2, 0.18 + bounce, 0.90);
-      goal.rUpper.set(-0.32, -0.82, 0.26);
-      goal.rFore.set(-0.14 - 0.10 * beat1, 0.18 - bounce, 0.90);
+      // Big joyful cheer / excited both-hands raised high!
+      const bounce = Math.sin(speakElapsed * 7.2) * 0.30 * e;
+      goal.lUpper.set(0.66, 0.36 + 0.14 * bounce, 0.52);
+      goal.lFore.set(0.28 + 0.24 * beat2, 0.88 + bounce, 0.32);
+      goal.rUpper.set(-0.66, 0.36 - 0.14 * bounce, 0.52);
+      goal.rFore.set(-0.28 - 0.24 * beat1, 0.88 - bounce, 0.32);
     } else if (style === 'sassy') {
-      // Right hand on hip, left hand gesturing emphatically!
-      goal.rUpper.set(-0.56, -0.72, 0.10);
-      goal.rFore.set(0.42, -0.62, 0.38);
-      goal.lUpper.set(0.34, -0.80, 0.28);
-      goal.lFore.set(0.12 + 0.18 * beat1, -0.05 + 0.18 * beat2 * e, 0.92);
+      // Bold hand-on-hip right arm + emphatic waving/pointing left arm!
+      goal.rUpper.set(-0.84, -0.38, 0.08);
+      goal.rFore.set(0.76, -0.42, 0.32);
+      goal.lUpper.set(0.52, -0.22 + 0.16 * beat2, 0.80);
+      goal.lFore.set(0.18 + 0.42 * beat1 * e, 0.46 + 0.34 * beat2 * e, 0.78);
     } else if (style === 'think') {
-      // Right hand raised thoughtfully near chin, left hand relaxed forward
-      goal.rUpper.set(-0.26, -0.58, 0.52);
-      goal.rFore.set(0.24, 0.68 + 0.08 * beat2, 0.64);
-      goal.lUpper.set(0.26, -0.92, 0.14);
-      goal.lFore.set(0.05, -0.68, 0.68);
+      // Classic anime thinking pose: right hand raised near chin, left arm folded across waist
+      goal.rUpper.set(-0.34, 0.10, 0.92);
+      goal.rFore.set(0.45, 0.85 + 0.10 * beat2, 0.24);
+      goal.lUpper.set(0.54, -0.66, 0.46);
+      goal.lFore.set(-0.78, 0.08, 0.58);
     } else {
-      // Conversational explain: expressive alternating hand gestures
-      goal.lUpper.set(0.30, -0.86, 0.18 + 0.08 * beat2);
-      goal.lFore.set(0.16 + 0.14 * beat2, -0.18 + 0.22 * beat1 * e, 0.90);
-      goal.rUpper.set(-0.30, -0.86, 0.18 - 0.08 * beat1);
-      goal.rFore.set(-0.16 - 0.14 * beat1, -0.18 - 0.20 * beat2 * e, 0.90);
+      // Lively VTuber conversational gestures: wide open/close & alternating arm swings
+      goal.lUpper.set(0.56 + 0.14 * beat2, -0.42 + 0.22 * beat1 * e, 0.62);
+      goal.lFore.set(0.36 + 0.34 * beat2 * e, 0.36 + 0.40 * beat1 * e, 0.76);
+      goal.rUpper.set(-0.56 - 0.14 * beat1, -0.42 - 0.22 * beat2 * e, 0.62);
+      goal.rFore.set(-0.36 - 0.34 * beat1 * e, 0.36 - 0.40 * beat2 * e, 0.76);
     }
   }
 
@@ -390,44 +390,57 @@ export function createCharacterAnimator(model, THREE) {
       const inhale = (breath + 1) / 2;
       const speakBoost = speaking ? 1 : 0;
 
-      // Torso breathing & subtle conversational lean
+      // Expressive torso lean, sway, and twist
       const spine1 = bones.get('Spine1');
       if (spine1) {
         const b = restRot.get('Spine1');
-        const talkLean = speaking ? 2.2 * RAD * (0.5 + 0.5 * Math.sin(speakElapsed * 2.2)) : 0;
-        const talkTwist = speaking ? 2.8 * RAD * Math.sin(speakElapsed * 1.7) : 0;
-        spine1.rotation.set(b.x - 2.0 * RAD * inhale + talkLean, b.y + talkTwist, b.z);
+        const talkLean = speaking ? 5.0 * RAD * (0.5 + 0.5 * Math.sin(speakElapsed * 2.8)) : 0;
+        const talkTwist = speaking ? 8.5 * RAD * Math.sin(speakElapsed * 2.1) : 0;
+        const talkSway = speaking ? 4.5 * RAD * Math.sin(speakElapsed * 1.6 + 0.5) : 0;
+        spine1.rotation.set(b.x - 2.2 * RAD * inhale + talkLean, b.y + talkTwist, b.z + talkSway);
       }
 
       const hips = bones.get('Hips');
       if (hips) {
         const b = restRot.get('Hips');
-        hips.rotation.set(b.x, b.y + 1.4 * RAD * wave(t, 7.3, 0.7), b.z + 0.9 * RAD * wave(t, 7.3, 0.7));
+        const hipAmp = speaking ? 3.5 : 1.6;
+        hips.rotation.set(
+          b.x,
+          b.y + hipAmp * RAD * wave(t, speaking ? 2.6 : 7.3, 0.7),
+          b.z + (speaking ? 2.4 : 0.9) * RAD * wave(t, speaking ? 2.6 : 7.3, 0.7)
+        );
       }
 
-      // Head nods & expressive tilts
+      // Vivid head nods & expressive tilts
       const head = bones.get('Head');
       if (head) {
         const b = restRot.get('Head');
-        const styleTilt = speaking && activeGesture === 'think' ? 6.5 * RAD : speaking && activeGesture === 'sassy' ? -5.5 * RAD : 0;
-        const nod = (1.1 + 2.4 * speakBoost) * RAD * (0.6 * wave(t, speaking ? 1.5 : 6.7, 2.1) + 0.4 * breath);
-        const turn = (1.8 + 2.0 * speakBoost) * RAD * wave(t, speaking ? 2.8 : 9.1, 1.3);
-        const tilt = (0.9 + 1.4 * speakBoost) * RAD * wave(t, speaking ? 2.4 : 8.3, 0.4) + styleTilt;
+        const styleTilt =
+          speaking && activeGesture === 'think'
+            ? 14.0 * RAD
+            : speaking && activeGesture === 'sassy'
+              ? -11.0 * RAD
+              : speaking && activeGesture === 'wave'
+                ? 8.0 * RAD
+                : 0;
+        const nod = (1.2 + 6.5 * speakBoost) * RAD * (0.65 * wave(t, speaking ? 1.4 : 6.7, 2.1) + 0.35 * breath);
+        const turn = (1.8 + 7.5 * speakBoost) * RAD * wave(t, speaking ? 2.4 : 9.1, 1.3);
+        const tilt = (1.0 + 4.5 * speakBoost) * RAD * wave(t, speaking ? 2.1 : 8.3, 0.4) + styleTilt;
         head.rotation.set(b.x + nod, b.y + turn, b.z + tilt);
       }
 
-      // WhaleTail lively sway
+      // Super lively WhaleTail wag!
       const tail = bones.get('WhaleTail');
       if (tail) {
         const b = restRot.get('WhaleTail');
-        const tailAmp = speaking ? (activeGesture === 'happy' ? 12.0 : 8.5) : 4.2;
-        const tailPeriod = speaking ? (activeGesture === 'happy' ? 0.95 : 1.35) : 3.4;
-        tail.rotation.set(b.x + 1.5 * RAD * wave(t, tailPeriod * 1.4), b.y + tailAmp * RAD * wave(t, tailPeriod), b.z);
+        const tailAmp = speaking ? (activeGesture === 'happy' ? 22.0 : 15.0) : 5.5;
+        const tailPeriod = speaking ? (activeGesture === 'happy' ? 0.85 : 1.15) : 3.2;
+        tail.rotation.set(b.x + 3.0 * RAD * wave(t, tailPeriod * 1.3), b.y + tailAmp * RAD * wave(t, tailPeriod), b.z);
       }
 
       // Smoothly aim upper arms & forearms
       computeArmGoals(t, speaking, speakElapsed, energy);
-      const k = 1 - Math.exp(-dt * (speaking ? 7.5 : 5.0));
+      const k = 1 - Math.exp(-dt * (speaking ? 8.5 : 5.5));
       cur.lUpper.lerp(goal.lUpper, k).normalize();
       cur.lFore.lerp(goal.lFore, k).normalize();
       cur.rUpper.lerp(goal.rUpper, k).normalize();

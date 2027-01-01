@@ -5,7 +5,7 @@ import {
   createCharacterAnimator,
   createDaFeiYuMouth,
   detectGestureFromText,
-} from './lip-sync.js?v=3';
+} from './lip-sync.js?v=4';
 
 // DOM references
 const studioEl = document.getElementById('studio');
