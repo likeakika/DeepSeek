@@ -6,7 +6,7 @@ import {
   createDaFeiYuMouth,
   detectGestureFromText,
   tokenizeSyllables,
-} from './lip-sync.js?v=7';
+} from './lip-sync.js?v=8';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -298,12 +298,59 @@ function ensureAudioContext() {
     audioCtx = new AudioCtx();
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
+    analyser.connect(audioCtx.destination);
     analyserData = new Uint8Array(analyser.fftSize);
   }
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
-  }
   return audioCtx;
+}
+
+/** Synchronously unlock Web Audio inside a user click gesture (Chrome/Edge/Safari). */
+function unlockAudioContext() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+  try {
+    const silent = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = silent;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // Ignore unlock failures
+  }
+  return ctx;
+}
+
+/** Encode mono Float32Array PCM samples to a playable WAV Blob (fallback when AudioContext is blocked). */
+function encodeWavBlob(samples, sampleRate) {
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 const speechState = {
@@ -315,6 +362,8 @@ const speechState = {
   clipAudio: null,
   clipSource: null,
   aiSource: null,
+  aiFallbackAudio: null,
+  aiFallbackUrl: null,
   aiQueue: [],
   aiDoneGenerating: false,
   aiFullText: '',
@@ -362,6 +411,14 @@ function stopSpeaking() {
     } catch {}
     speechState.aiSource = null;
   }
+  if (speechState.aiFallbackAudio) {
+    speechState.aiFallbackAudio.pause();
+    speechState.aiFallbackAudio = null;
+  }
+  if (speechState.aiFallbackUrl) {
+    URL.revokeObjectURL(speechState.aiFallbackUrl);
+    speechState.aiFallbackUrl = null;
+  }
   speechState.aiQueue.length = 0;
   speechState.aiDoneGenerating = true;
 
@@ -380,8 +437,8 @@ function stopSpeaking() {
   if (modelReady) setStatus('ready', '藍色大肥魚已就緒，輸入任何文字就能用 AI 語音說出來');
 }
 
-function playNextAiChunk() {
-  if (speechState.aiSource) return;
+async function playNextAiChunk() {
+  if (speechState.aiSource || speechState.aiFallbackAudio) return;
   if (speechState.aiQueue.length === 0) {
     if (speechState.aiDoneGenerating && (speechState.mode === 'ai-playing' || speechState.mode === 'ai-loading')) {
       stopSpeaking();
@@ -389,46 +446,75 @@ function playNextAiChunk() {
     return;
   }
 
-  const ctx = ensureAudioContext();
-  if (!ctx) {
-    stopSpeaking();
-    return;
-  }
-
+  const reqId = speechState.requestId;
   const entry = speechState.aiQueue.shift();
-  const audioBuffer = ctx.createBuffer(1, entry.samples.length, entry.sampleRate);
-  audioBuffer.getChannelData(0).set(entry.samples);
+  const ctx = ensureAudioContext();
 
-  const src = ctx.createBufferSource();
-  src.buffer = audioBuffer;
-  if (analyser) {
-    src.connect(analyser);
-    analyser.connect(ctx.destination);
-  } else {
-    src.connect(ctx.destination);
+  if (ctx && ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      // Fall through to check ctx.state
+    }
   }
+  if (reqId !== speechState.requestId) return;
 
-  speechState.aiSource = src;
   speechState.mode = 'ai-playing';
   speechState.chunkStartedAt = performance.now() / 1000;
-  speechState.chunkDuration = audioBuffer.duration;
+  speechState.chunkDuration = entry.samples.length / entry.sampleRate;
   speechState.chunkCues = tokenizeSyllables(entry.text || speechState.aiFullText);
   if (!speechState.startedAt) speechState.startedAt = speechState.chunkStartedAt;
 
   showBubble(speechState.aiFullText);
   setStatus('speaking', '大肥魚正在用本地 AI 語音說話…');
+  if (Number.isFinite(entry.peak)) {
+    speechHint.textContent = `已合成 ${speechState.chunkDuration.toFixed(1)} 秒中文語音（音量峰值 ${Math.round(entry.peak * 100)}%）`;
+  }
 
-  src.onended = () => {
-    if (speechState.aiSource !== src) return;
-    speechState.aiSource = null;
+  if (ctx && ctx.state === 'running') {
+    const audioBuffer = ctx.createBuffer(1, entry.samples.length, entry.sampleRate);
+    audioBuffer.getChannelData(0).set(entry.samples);
+
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuffer;
+    src.connect(analyser || ctx.destination);
+
+    speechState.aiSource = src;
+    src.onended = () => {
+      if (speechState.aiSource !== src) return;
+      speechState.aiSource = null;
+      playNextAiChunk();
+    };
+    src.start(0);
+    return;
+  }
+
+  // Direct HTMLAudioElement WAV fallback if AudioContext could not resume
+  const wavBlob = encodeWavBlob(entry.samples, entry.sampleRate);
+  const url = URL.createObjectURL(wavBlob);
+  const audio = new Audio(url);
+  speechState.aiFallbackUrl = url;
+  speechState.aiFallbackAudio = audio;
+  const cleanup = () => {
+    if (speechState.aiFallbackAudio !== audio) return;
+    speechState.aiFallbackAudio = null;
+    if (speechState.aiFallbackUrl === url) {
+      URL.revokeObjectURL(url);
+      speechState.aiFallbackUrl = null;
+    }
     playNextAiChunk();
   };
-  src.start();
+  audio.addEventListener('ended', cleanup);
+  audio.addEventListener('error', cleanup);
+  audio.play().catch(() => {
+    speechHint.textContent = '瀏覽器暫時阻擋聲音輸出，請再點一次「讓大肥魚說」。';
+    cleanup();
+  });
 }
 
 function ensureKokoroWorker() {
   if (kokoroWorker) return kokoroWorker;
-  kokoroWorker = new Worker('./kokoro-worker.js?v=7', { type: 'module' });
+  kokoroWorker = new Worker('./kokoro-worker.js?v=8', { type: 'module' });
   kokoroWorker.addEventListener('message', (e) => {
     const msg = e.data || {};
 
@@ -466,6 +552,8 @@ function ensureKokoroWorker() {
         samples: new Float32Array(msg.samples),
         sampleRate: msg.sampleRate || 24000,
         text: msg.text || speechState.aiFullText,
+        peak: msg.peak,
+        rms: msg.rms,
       });
       playNextAiChunk();
       return;
@@ -474,7 +562,7 @@ function ensureKokoroWorker() {
     if (msg.status === 'complete') {
       if (msg.requestId !== speechState.requestId) return;
       speechState.aiDoneGenerating = true;
-      if (!speechState.aiSource && speechState.aiQueue.length === 0) {
+      if (!speechState.aiSource && !speechState.aiFallbackAudio && speechState.aiQueue.length === 0) {
         stopSpeaking();
       }
       return;
@@ -521,7 +609,7 @@ function speakWithLocalAi(rawText) {
   const text = String(rawText || '').trim();
   if (!text || !modelReady) return;
 
-  ensureAudioContext();
+  unlockAudioContext();
   stopSpeaking();
 
   const reqId = ++speechState.requestId;
@@ -555,29 +643,37 @@ function speakWithLocalAi(rawText) {
 // Pre-recorded 鯨魚娘 clips or uploaded audio files
 let uploadedObjectUrl = null;
 
-function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statusLabel = null) {
+async function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statusLabel = null) {
   if (!modelReady) return;
+  unlockAudioContext();
   stopSpeaking();
+  const reqId = ++speechState.requestId;
 
   const ctx = ensureAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    try { await ctx.resume(); } catch {}
+  }
+  if (reqId !== speechState.requestId) return;
+
   const audio = new Audio(src);
   audio.crossOrigin = 'anonymous';
   speechState.clipAudio = audio;
+  speechState.clipSource = null;
   speechState.mode = 'clip';
   speechState.startedAt = performance.now() / 1000;
+  speechState.chunkCues = tokenizeSyllables(bubbleText);
 
   const activeGesture = gesture || detectGestureFromText(bubbleText);
   if (lifeCtrl) lifeCtrl.setGesture(activeGesture);
   updateGestureButtons(activeGesture);
 
-  if (ctx && analyser) {
+  if (ctx && analyser && ctx.state === 'running') {
     try {
       const source = ctx.createMediaElementSource(audio);
       source.connect(analyser);
-      analyser.connect(ctx.destination);
       speechState.clipSource = source;
     } catch {
-      // Fallback: play audio directly
+      // Fallback: play audio directly without Web Audio routing
     }
   }
 
@@ -714,19 +810,27 @@ function animate(tsMs = performance.now()) {
 
   if (mouthCtrl) {
     if (speechState.mode === 'ai-playing') {
-      audioRms = readAudioRms();
       const chunkElapsed = Math.max(0, now - speechState.chunkStartedAt);
-      mouthCtrl.updateFromAudioAndText(
-        true,
-        audioRms,
-        chunkElapsed,
-        speechState.chunkDuration,
-        speechState.chunkCues,
-        dt
-      );
+      if (speechState.aiFallbackAudio) {
+        mouthCtrl.updateFromText(true, chunkElapsed, speechState.chunkCues, parseFloat(speedRange.value) || 1.05, dt);
+      } else {
+        audioRms = readAudioRms();
+        mouthCtrl.updateFromAudioAndText(
+          true,
+          audioRms,
+          chunkElapsed,
+          speechState.chunkDuration,
+          speechState.chunkCues,
+          dt
+        );
+      }
     } else if (speechState.mode === 'clip') {
-      audioRms = readAudioRms();
-      mouthCtrl.updateFromAudioLevel(true, audioRms, elapsed, dt);
+      if (speechState.clipSource) {
+        audioRms = readAudioRms();
+        mouthCtrl.updateFromAudioLevel(true, audioRms, elapsed, dt);
+      } else {
+        mouthCtrl.updateFromText(true, elapsed, speechState.chunkCues, 1.0, dt);
+      }
     } else {
       mouthCtrl.updateFromAudioLevel(false, 0, 0, dt);
     }

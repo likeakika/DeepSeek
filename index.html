@@ -6,7 +6,7 @@
   <title>藍色大肥魚玩偶</title>
   <link rel="icon" type="image/webp" href="./resource/da-fei-yu.webp" />
   <meta name="description" content="藍色大肥魚 3D 互動玩偶，內建瀏覽器本地 AI 中文語音合成、肢體動作與即時嘴型同步。" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
   <script type="importmap">
     {
       "imports": {
@@ -138,7 +138,7 @@
             <span>停止</span>
           </button>
         </div>
-        <p class="helper-note" id="speech-hint">首次點擊會下載約 163 MB 的 Kokoro AI 中文模型並快取於瀏覽器，之後開啟即可離線秒用。</p>
+        <p class="helper-note" id="speech-hint">首次點擊會自動下載本地 Kokoro AI 中文模型並快取於瀏覽器（支援 WebGPU / WASM），之後開啟即可秒用。</p>
       </div>
 
       <div class="panel-section">
@@ -186,6 +186,6 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>
