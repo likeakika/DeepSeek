@@ -232,16 +232,16 @@ html, body {
 /* Floating Speech Bubble */
 .speech-bubble {
   position: absolute;
-  top: 64px;
+  bottom: 70px;
   left: 50%;
   transform: translateX(-50%);
   max-width: min(86%, 520px);
-  padding: 12px 18px;
+  padding: 11px 18px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(190, 212, 238, 0.95);
-  box-shadow: 0 10px 26px rgba(19, 36, 54, 0.1);
+  box-shadow: 0 10px 26px rgba(19, 36, 54, 0.12);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -667,6 +667,94 @@ input[type="range"] {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+}
+
+.ai-status-box {
+  background: #f5f9fe;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+}
+
+.ai-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: #e1ecf8;
+  color: #2c4f76;
+  white-space: nowrap;
+}
+
+.ai-badge.loading {
+  background: #fff3d6;
+  color: #8c5a00;
+}
+
+.ai-badge.ready {
+  background: #daf3e7;
+  color: #146c45;
+}
+
+.ai-badge.error {
+  background: #fde2e2;
+  color: #a62626;
+}
+
+.ai-detail {
+  font-size: 0.78rem;
+  color: var(--muted);
+  flex: 1;
+  min-width: 140px;
+}
+
+.progress-track {
+  margin-top: 8px;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #dce8f5;
+  overflow: hidden;
+}
+
+.progress-track[hidden] {
+  display: none;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1d64c8 0%, #3a8df0 100%);
+  transition: width 0.2s ease;
+}
+
+.voice-controls-row {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+  align-items: end;
+}
+
+select#ai-voice-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fbfdff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.83rem;
 }
 
 .upload-row {

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>藍色大肥魚玩偶</title>
   <link rel="icon" type="image/webp" href="./resource/da-fei-yu.webp" />
-  <meta name="description" content="藍色大肥魚 3D 互動玩偶，輸入文字或播放語音即可搭配肢體動作與嘴型同步。" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <meta name="description" content="藍色大肥魚 3D 互動玩偶，內建瀏覽器本地 AI 中文語音合成、肢體動作與即時嘴型同步。" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
   <script type="importmap">
     {
       "imports": {
@@ -22,7 +22,7 @@
       <img src="./resource/da-fei-yu.webp" alt="藍色大肥魚頭像" class="brand-avatar" width="36" height="36" />
       <div class="brand-text">
         <h1>藍色大肥魚玩偶</h1>
-        <p>3D 肢體互動與即時嘴型同步</p>
+        <p>瀏覽器本地 AI 中文語音 · 3D 肢體與嘴型同步</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -76,22 +76,56 @@
     <aside class="panel" aria-label="互動控制面板">
       <div class="panel-section">
         <div class="section-head">
-          <h2>輸入台詞（鯨魚娘音色配音）</h2>
+          <h2>輸入任意文字（本地 AI 語音）</h2>
           <span class="char-count" id="char-count">0 字</span>
         </div>
+
+        <div class="ai-status-box" id="ai-status-box">
+          <div class="ai-status-row">
+            <span class="ai-badge" id="ai-badge">尚未載入</span>
+            <span class="ai-detail" id="ai-detail">Kokoro AI 中文語音（完全免費、零 Token）</span>
+          </div>
+          <div class="progress-track" id="ai-progress-track" hidden>
+            <div class="progress-fill" id="ai-progress-fill"></div>
+          </div>
+        </div>
+
         <label class="sr-only" for="speech-input">想讓藍色大肥魚說的內容</label>
         <textarea
           id="speech-input"
           rows="3"
           maxlength="300"
-          placeholder="在這裡輸入台詞，大肥魚會依語氣搭配鯨魚娘原聲語音與手勢動作…"
-        >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想跟我聊什麼呢？</textarea>
+          placeholder="輸入任何中英文句子，瀏覽器會用本地 AI 語音逐字念出來…"
+        >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？</textarea>
 
         <div class="quick-lines" role="group" aria-label="範例台詞">
-          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想跟我聊什麼呢？">揮手打招呼</button>
+          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？">揮手打招呼</button>
           <button type="button" class="quick-chip" data-text="白米飯最好吃了！再給我盛一碗熱騰騰的大白飯吧！">開心吃白飯</button>
           <button type="button" class="quick-chip" data-text="喂！我才不是胖，我只是看起來比較有份量的藍色鯨魚娘！">叉腰反駁</button>
-          <button type="button" class="quick-chip" data-text="嗯……你昨天晚上幹什麼了？怎麼把自己搞得那麼累呢？">思考歪頭</button>
+          <button type="button" class="quick-chip" data-text="嗯，你昨天晚上幹什麼了？怎麼把自己搞得那麼累呢？">思考歪頭</button>
+        </div>
+
+        <div class="voice-controls-row">
+          <div class="control-group">
+            <label for="ai-voice-select">AI 女聲音色</label>
+            <select id="ai-voice-select">
+              <option value="zf_001">中文女聲 1 (zf_001)</option>
+              <option value="zf_002">中文女聲 2 (zf_002)</option>
+              <option value="zf_003">中文女聲 3 (zf_003)</option>
+              <option value="zf_004">中文女聲 4 (zf_004)</option>
+              <option value="zf_008">中文女聲 5 (zf_008)</option>
+              <option value="zf_018">中文女聲 6 (zf_018)</option>
+              <option value="zf_032">中文女聲 7 (zf_032)</option>
+              <option value="zf_044">中文女聲 8 (zf_044)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <div class="label-row">
+              <label for="speed-range">語速</label>
+              <output id="speed-output" for="speed-range">1.05×</output>
+            </div>
+            <input id="speed-range" type="range" min="0.75" max="1.35" step="0.05" value="1.05" />
+          </div>
         </div>
 
         <div class="action-row">
@@ -104,7 +138,7 @@
             <span>停止</span>
           </button>
         </div>
-        <p class="helper-note" id="speech-hint">已移除生硬的系統語音，全程使用鯨魚娘二創原聲搭配肢體動作。</p>
+        <p class="helper-note" id="speech-hint">首次點擊會下載約 163 MB 的 Kokoro AI 中文模型並快取於瀏覽器，之後開啟即可離線秒用。</p>
       </div>
 
       <div class="panel-section">
@@ -125,7 +159,7 @@
       <div class="panel-section">
         <div class="section-head">
           <h2>鯨魚娘二創原聲</h2>
-          <span class="sub-tag">慵懶屑感姐姐音</span>
+          <span class="sub-tag">預錄參考音檔</span>
         </div>
         <div class="clip-grid" id="clip-grid" role="group" aria-label="鯨魚娘開源語音">
           <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/Breeze-xie-tease.wav" data-label="慵懶調侃（鯨魚娘）" data-gesture="sassy">慵懶調侃</button>
@@ -145,13 +179,13 @@
           <input id="audio-upload" type="file" accept="audio/*" hidden />
         </div>
         <p class="credit-note">
-          鯨魚娘音色來源：B站 <a href="https://space.bilibili.com/548945918" target="_blank" rel="noopener">@萌音nya</a> ·
-          <a href="https://github.com/mynya/jingjing-voice" target="_blank" rel="noopener">mynya/jingjing-voice</a>（僅供非商業使用）
+          AI 語音引擎：Kokoro-82M v1.1-zh（Apache-2.0，瀏覽器本地運算） ·
+          預錄原聲：B站 <a href="https://space.bilibili.com/548945918" target="_blank" rel="noopener">@萌音nya</a>（<a href="https://github.com/mynya/jingjing-voice" target="_blank" rel="noopener">jingjing-voice</a>）
         </p>
       </div>
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

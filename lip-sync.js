@@ -241,6 +241,63 @@ export function createDaFeiYuMouth(model) {
       }
       lerpTo(target, dt);
     },
+
+    /** Combine exact spoken syllable vowels with real-time Web Audio amplitude for accurate AI TTS lip-sync. */
+    updateFromAudioAndText(playing, rms, elapsedSec, durationSec, cues, dt) {
+      if (!playing) {
+        activeLabel = VISEME_LABELS.rest;
+        lerpTo({ mouthOpen: 0, mouthClosed: 1, viseme_ee: 0, viseme_oh: 0, viseme_ou: 0, mouthSmile: 0.34 }, dt);
+        return;
+      }
+
+      const level = clamp((rms - 0.01) * 5.2, 0, 1);
+      if (level < 0.06) {
+        activeLabel = VISEME_LABELS.rest;
+        lerpTo({ mouthOpen: 0, mouthClosed: 0.84, viseme_ee: 0, viseme_oh: 0, viseme_ou: 0, mouthSmile: 0.24 }, dt);
+        return;
+      }
+
+      let vowel = 'aa';
+      if (cues && cues.length > 0 && durationSec > 0.05) {
+        const totalUnits = cues.reduce((s, c) => s + c.length, 0) || 1;
+        const progress = clamp(elapsedSec / durationSec, 0, 0.999);
+        const cursor = progress * totalUnits;
+        let acc = 0;
+        for (const item of cues) {
+          if (cursor <= acc + item.length) {
+            vowel = item.voiced ? item.vowel : 'aa';
+            break;
+          }
+          acc += item.length;
+        }
+      } else {
+        const idx = Math.floor(elapsedSec * 5.2) % 4;
+        vowel = ['aa', 'ee', 'oh', 'ou'][idx];
+      }
+
+      const target = {
+        mouthOpen: 0,
+        mouthClosed: 0,
+        viseme_ee: 0,
+        viseme_oh: 0,
+        viseme_ou: 0,
+        mouthSmile: 0.14,
+      };
+      if (vowel === 'ee') {
+        target.viseme_ee = level * VISEME_LIMITS.viseme_ee;
+        activeLabel = VISEME_LABELS.ee;
+      } else if (vowel === 'oh') {
+        target.viseme_oh = level * VISEME_LIMITS.viseme_oh;
+        activeLabel = VISEME_LABELS.oh;
+      } else if (vowel === 'ou') {
+        target.viseme_ou = level * VISEME_LIMITS.viseme_ou;
+        activeLabel = VISEME_LABELS.ou;
+      } else {
+        target.mouthOpen = level * VISEME_LIMITS.mouthOpen;
+        activeLabel = VISEME_LABELS.aa;
+      }
+      lerpTo(target, dt);
+    },
   };
 }
 

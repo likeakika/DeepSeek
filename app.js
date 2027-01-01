@@ -5,7 +5,8 @@ import {
   createCharacterAnimator,
   createDaFeiYuMouth,
   detectGestureFromText,
-} from './lip-sync.js?v=4';
+  tokenizeSyllables,
+} from './lip-sync.js?v=7';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -17,6 +18,14 @@ const statusText = document.getElementById('status-text');
 const visemeNow = document.getElementById('viseme-now');
 const speechBubble = document.getElementById('speech-bubble');
 const speechBubbleText = document.getElementById('speech-bubble-text');
+
+const aiBadge = document.getElementById('ai-badge');
+const aiDetail = document.getElementById('ai-detail');
+const aiProgressTrack = document.getElementById('ai-progress-track');
+const aiProgressFill = document.getElementById('ai-progress-fill');
+const aiVoiceSelect = document.getElementById('ai-voice-select');
+const speedRange = document.getElementById('speed-range');
+const speedOutput = document.getElementById('speed-output');
 
 const speechInput = document.getElementById('speech-input');
 const charCount = document.getElementById('char-count');
@@ -59,7 +68,6 @@ try {
   // Fallback safely if PMREM is unavailable
 }
 
-// Three-point studio lights
 const hemiLight = new THREE.HemisphereLight(0xfdfbf5, 0x8b95a5, 0.25);
 const keyLight = new THREE.DirectionalLight(0xfff8f2, 4.6);
 keyLight.position.set(-0.6, 5.0, 1.8);
@@ -107,14 +115,13 @@ ringMesh.rotation.x = -Math.PI / 2;
 ringMesh.position.y = 0.001;
 scene.add(ringMesh);
 
-// Camera & smooth orbit controller
 const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
 
 const VIEW_PRESETS = {
-  front: { azimuth: 0, polar: 1.52, distance: 2.65, targetY: 0.96 },
-  closeup: { azimuth: 0.04, polar: 1.52, distance: 0.96, targetY: 1.38 },
-  side: { azimuth: Math.PI / 2.2, polar: 1.50, distance: 2.55, targetY: 0.96 },
-  back: { azimuth: Math.PI, polar: 1.50, distance: 2.65, targetY: 0.96 },
+  front: { azimuth: 0, polar: 1.52, distance: 3.15, targetY: 0.88 },
+  closeup: { azimuth: 0.04, polar: 1.52, distance: 1.05, targetY: 1.38 },
+  side: { azimuth: Math.PI / 2.2, polar: 1.50, distance: 3.05, targetY: 0.88 },
+  back: { azimuth: Math.PI, polar: 1.50, distance: 3.15, targetY: 0.88 },
 };
 
 const camState = { ...VIEW_PRESETS.front };
@@ -195,12 +202,12 @@ window.addEventListener('resize', resize);
 resize();
 
 // ---------------------------------------------------------------------------
-// 2. Load da-fei-yu.glb & Immediately Lower Arms from T-Pose
+// 2. Load da-fei-yu.glb & Lower Arms Immediately
 // ---------------------------------------------------------------------------
 let mouthCtrl = null;
 let lifeCtrl = null;
 let modelReady = false;
-let previewGesture = 'idle'; // 'idle' or manual pose preview
+let previewGesture = 'idle';
 
 function setStatus(state, text) {
   statusText.textContent = text;
@@ -247,22 +254,22 @@ loader.load(
       model.updateMatrixWorld(true);
       headY = headObj.getWorldPosition(new THREE.Vector3()).y + 0.06;
     }
-    VIEW_PRESETS.front.targetY = height * 0.56;
-    VIEW_PRESETS.side.targetY = height * 0.56;
-    VIEW_PRESETS.back.targetY = height * 0.56;
+    VIEW_PRESETS.front.targetY = height * 0.51;
+    VIEW_PRESETS.side.targetY = height * 0.51;
+    VIEW_PRESETS.back.targetY = height * 0.51;
     VIEW_PRESETS.closeup.targetY = headY;
     Object.assign(camGoal, VIEW_PRESETS.front);
     Object.assign(camState, VIEW_PRESETS.front);
 
     mouthCtrl = createDaFeiYuMouth(model);
     lifeCtrl = createCharacterAnimator(model, THREE);
-    // Immediately snap arms down from T-pose into natural relaxed standing pose
     lifeCtrl.update(performance.now() / 1000, 10.0, false, 0, 0);
     modelReady = true;
 
     loadingOverlay.classList.add('hidden');
     speakBtn.disabled = false;
-    setStatus('ready', '藍色大肥魚已就緒，輸入文字或點選語音就能互動');
+    setStatus('ready', '藍色大肥魚已就緒，輸入任何文字就能用 AI 語音說出來');
+    maybeAutoWarmCachedModel();
   },
   (xhr) => {
     if (xhr.total > 0) {
@@ -278,36 +285,8 @@ loader.load(
 );
 
 // ---------------------------------------------------------------------------
-// 3. Authentic 鯨魚娘 Audio Engine (Zero robotic system TTS)
+// 3. Browser-Local AI TTS Engine (Kokoro-82M v1.1-zh ONNX via Web Worker)
 // ---------------------------------------------------------------------------
-const JINGJING_CLIPS = [
-  { src: './resource/audio/jingjing/05_408.wav', gesture: 'happy', match: /抱|撒嬌|親|想你|愛/ },
-  { src: './resource/audio/jingjing/05_690.wav', gesture: 'sassy', match: /鬼混|出去|去哪|跑去/ },
-  { src: './resource/audio/jingjing/06_1218.wav', gesture: 'sassy', match: /主人|照顧|感受|合理/ },
-  { src: './resource/audio/jingjing/07_434.wav', gesture: 'think', match: /昨天|晚上|累|熬夜|幹什麼|怎麼/ },
-  { src: './resource/audio/jingjing/07_1668.wav', gesture: 'think', match: /暈倒|休息|睡|晚安|早點/ },
-  { src: './resource/audio/jingjing/cheer.wav', gesture: 'happy', match: /加油|飯|吃|白米飯|開心|好耶|棒|喜歡|！|!/ },
-  { src: './resource/audio/jingjing/shy.wav', gesture: 'think', match: /害羞|不好意思|可愛|漂亮|臉紅/ },
-  { src: './resource/audio/jingjing/Breeze-xie-tease.wav', gesture: 'sassy', match: /胖|才不是|喂|哼|笨|肥魚|調侃/ },
-  { src: './resource/audio/jingjing/12_1247.wav', gesture: 'wave', match: /你好|嗨|哈囉|魚片|hello|hi\b/i },
-  { src: './resource/audio/jingjing/Breeze-long-daily.wav', gesture: 'explain', match: /.*/ },
-];
-
-function pickJingjingClip(text) {
-  const s = String(text || '').trim();
-  for (const item of JINGJING_CLIPS) {
-    if (item.match.test(s)) return item;
-  }
-  return JINGJING_CLIPS[JINGJING_CLIPS.length - 1];
-}
-
-const speechState = {
-  mode: 'idle', // 'idle' | 'clip'
-  startedAt: 0,
-  clipAudio: null,
-  clipSource: null,
-};
-
 let audioCtx = null;
 let analyser = null;
 let analyserData = null;
@@ -327,6 +306,37 @@ function ensureAudioContext() {
   return audioCtx;
 }
 
+const speechState = {
+  mode: 'idle', // 'idle' | 'ai-loading' | 'ai-playing' | 'clip'
+  startedAt: 0,
+  chunkStartedAt: 0,
+  chunkDuration: 0,
+  chunkCues: [],
+  clipAudio: null,
+  clipSource: null,
+  aiSource: null,
+  aiQueue: [],
+  aiDoneGenerating: false,
+  aiFullText: '',
+  requestId: 0,
+};
+
+let kokoroWorker = null;
+let kokoroStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
+
+function setAiBadge(kind, badgeText, detailText, progressPct = null) {
+  aiBadge.textContent = badgeText;
+  aiBadge.classList.remove('loading', 'ready', 'error');
+  if (kind) aiBadge.classList.add(kind);
+  if (detailText) aiDetail.textContent = detailText;
+  if (progressPct === null) {
+    aiProgressTrack.hidden = true;
+  } else {
+    aiProgressTrack.hidden = false;
+    aiProgressFill.style.width = `${Math.max(2, Math.min(100, progressPct))}%`;
+  }
+}
+
 function showBubble(text) {
   speechBubbleText.textContent = text;
   speechBubble.hidden = false;
@@ -341,6 +351,20 @@ function clearActiveClipButtons() {
 }
 
 function stopSpeaking() {
+  speechState.requestId += 1;
+  if (kokoroWorker) {
+    kokoroWorker.postMessage({ type: 'stop', requestId: speechState.requestId });
+  }
+  if (speechState.aiSource) {
+    try {
+      speechState.aiSource.onended = null;
+      speechState.aiSource.stop();
+    } catch {}
+    speechState.aiSource = null;
+  }
+  speechState.aiQueue.length = 0;
+  speechState.aiDoneGenerating = true;
+
   if (speechState.clipAudio) {
     speechState.clipAudio.pause();
     speechState.clipAudio.currentTime = 0;
@@ -348,13 +372,187 @@ function stopSpeaking() {
   }
   clearActiveClipButtons();
   speechState.mode = 'idle';
+  speechState.chunkCues = [];
   hideBubble();
   stopBtn.disabled = true;
   speakBtnLabel.textContent = '讓大肥魚說';
   updateGestureButtons(previewGesture);
-  if (modelReady) setStatus('ready', '藍色大肥魚已就緒，輸入文字或點選語音就能互動');
+  if (modelReady) setStatus('ready', '藍色大肥魚已就緒，輸入任何文字就能用 AI 語音說出來');
 }
 
+function playNextAiChunk() {
+  if (speechState.aiSource) return;
+  if (speechState.aiQueue.length === 0) {
+    if (speechState.aiDoneGenerating && (speechState.mode === 'ai-playing' || speechState.mode === 'ai-loading')) {
+      stopSpeaking();
+    }
+    return;
+  }
+
+  const ctx = ensureAudioContext();
+  if (!ctx) {
+    stopSpeaking();
+    return;
+  }
+
+  const entry = speechState.aiQueue.shift();
+  const audioBuffer = ctx.createBuffer(1, entry.samples.length, entry.sampleRate);
+  audioBuffer.getChannelData(0).set(entry.samples);
+
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuffer;
+  if (analyser) {
+    src.connect(analyser);
+    analyser.connect(ctx.destination);
+  } else {
+    src.connect(ctx.destination);
+  }
+
+  speechState.aiSource = src;
+  speechState.mode = 'ai-playing';
+  speechState.chunkStartedAt = performance.now() / 1000;
+  speechState.chunkDuration = audioBuffer.duration;
+  speechState.chunkCues = tokenizeSyllables(entry.text || speechState.aiFullText);
+  if (!speechState.startedAt) speechState.startedAt = speechState.chunkStartedAt;
+
+  showBubble(speechState.aiFullText);
+  setStatus('speaking', '大肥魚正在用本地 AI 語音說話…');
+
+  src.onended = () => {
+    if (speechState.aiSource !== src) return;
+    speechState.aiSource = null;
+    playNextAiChunk();
+  };
+  src.start();
+}
+
+function ensureKokoroWorker() {
+  if (kokoroWorker) return kokoroWorker;
+  kokoroWorker = new Worker('./kokoro-worker.js?v=7', { type: 'module' });
+  kokoroWorker.addEventListener('message', (e) => {
+    const msg = e.data || {};
+
+    if (msg.status === 'loading') {
+      kokoroStatus = 'loading';
+      setAiBadge('loading', '載入中', msg.message || '正在載入 Kokoro AI 模型…', 5);
+      return;
+    }
+
+    if (msg.status === 'progress') {
+      kokoroStatus = 'loading';
+      const pct = Math.round(msg.progress || 0);
+      const mbStr =
+        msg.total > 1024 * 1024
+          ? ` (${(msg.loaded / 1048576).toFixed(1)} / ${(msg.total / 1048576).toFixed(1)} MB)`
+          : '';
+      setAiBadge('loading', `下載 ${pct}%`, `首次載入 Kokoro 模型${mbStr}，完成後會快取於瀏覽器`, pct);
+      if (speechState.mode === 'ai-loading') {
+        setStatus('speaking', `正在下載本地 AI 語音模型… ${pct}%`);
+      }
+      return;
+    }
+
+    if (msg.status === 'ready') {
+      kokoroStatus = 'ready';
+      const tag = `${String(msg.device || 'wasm').toUpperCase()} · ${msg.dtype || 'fp16'}`;
+      setAiBadge('ready', 'AI 就緒', `Kokoro 中文語音已就緒（${tag}，完全免費）`, null);
+      speechHint.textContent = `本地 AI 語音引擎已就緒（${tag}），輸入任何句子都能即時合成發音。`;
+      return;
+    }
+
+    if (msg.status === 'chunk') {
+      if (msg.requestId !== speechState.requestId) return;
+      speechState.aiQueue.push({
+        samples: new Float32Array(msg.samples),
+        sampleRate: msg.sampleRate || 24000,
+        text: msg.text || speechState.aiFullText,
+      });
+      playNextAiChunk();
+      return;
+    }
+
+    if (msg.status === 'complete') {
+      if (msg.requestId !== speechState.requestId) return;
+      speechState.aiDoneGenerating = true;
+      if (!speechState.aiSource && speechState.aiQueue.length === 0) {
+        stopSpeaking();
+      }
+      return;
+    }
+
+    if (msg.status === 'error') {
+      if (msg.requestId && msg.requestId !== speechState.requestId) return;
+      kokoroStatus = 'error';
+      setAiBadge('error', '載入失敗', msg.error || 'AI 語音引擎錯誤', null);
+      speechHint.textContent = msg.error || '本地 AI 語音合成失敗，請再試一次或改播預錄原聲。';
+      stopSpeaking();
+    }
+  });
+
+  kokoroWorker.addEventListener('error', (err) => {
+    kokoroStatus = 'error';
+    const detail = err?.message || err?.filename || 'Worker 載入或執行失敗';
+    console.error('[kokoro-worker] error event:', err);
+    setAiBadge('error', '引擎錯誤', detail, null);
+    speechHint.textContent = detail;
+    stopSpeaking();
+  });
+
+  return kokoroWorker;
+}
+
+// If model is already cached in browser Cache Storage from a prior visit, auto-warm silently!
+async function maybeAutoWarmCachedModel() {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open('transformers-cache');
+    const keys = await cache.keys();
+    const hasKokoro = keys.some((req) => req.url.includes('Kokoro-82M-v1.1-zh-ONNX'));
+    if (hasKokoro) {
+      const worker = ensureKokoroWorker();
+      worker.postMessage({ type: 'init' });
+    }
+  } catch {
+    // Ignore cache inspection errors
+  }
+}
+
+function speakWithLocalAi(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text || !modelReady) return;
+
+  ensureAudioContext();
+  stopSpeaking();
+
+  const reqId = ++speechState.requestId;
+  speechState.mode = 'ai-loading';
+  speechState.aiFullText = text;
+  speechState.aiDoneGenerating = false;
+  speechState.startedAt = 0;
+
+  const gesture = detectGestureFromText(text);
+  if (lifeCtrl) lifeCtrl.setGesture(gesture);
+  updateGestureButtons(gesture);
+
+  showBubble(text);
+  stopBtn.disabled = false;
+  speakBtnLabel.textContent = '重新生成';
+  setStatus(
+    'speaking',
+    kokoroStatus === 'ready' ? '正在以本地 AI 合成語音…' : '首次啟動：正在下載本地 AI 中文語音模型…'
+  );
+
+  const worker = ensureKokoroWorker();
+  worker.postMessage({
+    type: 'generate',
+    requestId: reqId,
+    text,
+    voice: aiVoiceSelect.value || 'zf_001',
+    speed: parseFloat(speedRange.value) || 1.05,
+  });
+}
+
+// Pre-recorded 鯨魚娘 clips or uploaded audio files
 let uploadedObjectUrl = null;
 
 function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statusLabel = null) {
@@ -379,15 +577,14 @@ function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statu
       analyser.connect(ctx.destination);
       speechState.clipSource = source;
     } catch {
-      // Play audio directly if already connected
+      // Fallback: play audio directly
     }
   }
 
   if (btnEl) btnEl.classList.add('active');
   showBubble(bubbleText);
   stopBtn.disabled = false;
-  speakBtnLabel.textContent = '再說一次';
-  setStatus('speaking', statusLabel || '大肥魚正在說話…');
+  setStatus('speaking', statusLabel || '正在播放預錄語音…');
 
   audio.addEventListener('ended', () => {
     if (speechState.clipAudio === audio) stopSpeaking();
@@ -396,18 +593,9 @@ function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statu
     if (speechState.clipAudio === audio) stopSpeaking();
   });
   audio.play().catch(() => {
-    speechHint.textContent = '瀏覽器阻擋了自動播音，請再點一次按鈕。';
+    speechHint.textContent = '瀏覽器阻擋了音訊播放，請再點一次按鈕。';
     stopSpeaking();
   });
-}
-
-function speakWithJingjingVoice(rawText) {
-  const text = String(rawText || '').trim();
-  if (!text || !modelReady) return;
-  const clip = pickJingjingClip(text);
-  const gesture = detectGestureFromText(text) || clip.gesture;
-  speechHint.textContent = '已依台詞語氣搭配鯨魚娘原聲與手勢動作。';
-  playAudioClip(clip.src, text, null, gesture, '大肥魚正在說話…');
 }
 
 // Background Music Toggle
@@ -436,21 +624,25 @@ function updateCharCount() {
 speechInput.addEventListener('input', updateCharCount);
 updateCharCount();
 
-speakBtn.addEventListener('click', () => speakWithJingjingVoice(speechInput.value));
+speakBtn.addEventListener('click', () => speakWithLocalAi(speechInput.value));
 stopBtn.addEventListener('click', stopSpeaking);
 
 speechInput.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
-    speakWithJingjingVoice(speechInput.value);
+    speakWithLocalAi(speechInput.value);
   }
+});
+
+speedRange.addEventListener('input', () => {
+  speedOutput.textContent = `${parseFloat(speedRange.value).toFixed(2).replace(/0$/, '')}×`;
 });
 
 for (const chip of quickChips) {
   chip.addEventListener('click', () => {
     speechInput.value = chip.dataset.text || '';
     updateCharCount();
-    speakWithJingjingVoice(speechInput.value);
+    speakWithLocalAi(speechInput.value);
   });
 }
 
@@ -516,12 +708,23 @@ function animate(tsMs = performance.now()) {
 
   applyCamera(dt);
 
-  const isSpeaking = speechState.mode !== 'idle';
-  const elapsed = isSpeaking ? Math.max(0, now - speechState.startedAt) : now;
+  const isAudioPlaying = speechState.mode === 'ai-playing' || speechState.mode === 'clip';
+  const elapsed = isAudioPlaying ? Math.max(0, now - speechState.startedAt) : now;
   let audioRms = 0;
 
   if (mouthCtrl) {
-    if (isSpeaking) {
+    if (speechState.mode === 'ai-playing') {
+      audioRms = readAudioRms();
+      const chunkElapsed = Math.max(0, now - speechState.chunkStartedAt);
+      mouthCtrl.updateFromAudioAndText(
+        true,
+        audioRms,
+        chunkElapsed,
+        speechState.chunkDuration,
+        speechState.chunkCues,
+        dt
+      );
+    } else if (speechState.mode === 'clip') {
       audioRms = readAudioRms();
       mouthCtrl.updateFromAudioLevel(true, audioRms, elapsed, dt);
     } else {
@@ -533,8 +736,8 @@ function animate(tsMs = performance.now()) {
   }
 
   if (lifeCtrl) {
-    const showGesture = isSpeaking || previewGesture !== 'idle';
-    const energy = isSpeaking ? Math.min(1, audioRms * 5.2 + 0.35) : 0.72;
+    const showGesture = isAudioPlaying || previewGesture !== 'idle';
+    const energy = isAudioPlaying ? Math.min(1, audioRms * 5.4 + 0.4) : 0.78;
     lifeCtrl.update(now, dt, showGesture, elapsed, energy);
   }
 
