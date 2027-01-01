@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>大肥魚 3D 語音工作室 — DeepSeek 藍色大肥魚嘴型同步</title>
+  <link rel="icon" type="image/webp" href="./resource/da-fei-yu.webp" />
+  <meta name="description" content="模仿 Yoga2 的 3D 角色舞台與母音嘴型同步技術，輸入任何中英文文字讓 DeepSeek 藍色大肥魚 3D 模型開口說話。" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./resource/da-fei-yu.webp" alt="大肥魚頭像" class="brand-avatar" width="36" height="36" />
+      <div class="brand-text">
+        <h1>大肥魚 3D 語音工作室</h1>
+        <p>DeepSeek 藍色大肥魚 · 3D 母音嘴型同步</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="bgm-toggle" class="chip-btn" type="button" aria-pressed="false">
+        <span class="dot" aria-hidden="true"></span>
+        <span>背景音樂</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="studio-col" aria-label="3D 角色舞台">
+      <div class="studio" id="studio">
+        <canvas id="stage-canvas" aria-label="大肥魚 3D 模型畫面"></canvas>
+
+        <div class="studio-top">
+          <div class="status-pill" id="status-pill" role="status" aria-live="polite">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">正在載入大肥魚模型…</span>
+          </div>
+          <div class="viseme-pill" id="viseme-pill" title="目前驅動的嘴型通道">
+            <span class="viseme-label">嘴型</span>
+            <strong id="viseme-now">微笑靜止</strong>
+          </div>
+        </div>
+
+        <div class="speech-bubble" id="speech-bubble" aria-live="polite" hidden>
+          <span class="speech-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+          <p id="speech-bubble-text"></p>
+        </div>
+
+        <div class="loading-overlay" id="loading-overlay">
+          <div class="loader-card">
+            <div class="spinner" aria-hidden="true"></div>
+            <p id="loading-label">正在載入 da-fei-yu.glb（約 7 MB）…</p>
+          </div>
+        </div>
+
+        <div class="studio-bottom">
+          <div class="view-tools" role="group" aria-label="鏡頭視角">
+            <button type="button" data-view="front" aria-pressed="true">正面</button>
+            <button type="button" data-view="closeup" aria-pressed="false">臉部特寫</button>
+            <button type="button" data-view="side" aria-pressed="false">側面</button>
+            <button type="button" data-view="back" aria-pressed="false">背面</button>
+          </div>
+          <span class="gesture-hint">拖曳旋轉 · 滾輪縮放</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="說話控制面板">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>輸入台詞</h2>
+          <span class="char-count" id="char-count">0 字</span>
+        </div>
+        <label class="sr-only" for="speech-input">想讓大肥魚說的內容</label>
+        <textarea
+          id="speech-input"
+          rows="4"
+          maxlength="300"
+          placeholder="在這裡輸入想讓大肥魚說的話（支援中文與英文）…"
+        >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？</textarea>
+
+        <div class="quick-lines" role="group" aria-label="範例台詞">
+          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？">打招呼</button>
+          <button type="button" class="quick-chip" data-text="白米飯最好吃了！再給我盛一碗熱騰騰的大白飯吧！">愛吃白米飯</button>
+          <button type="button" class="quick-chip" data-text="喂！我才不是胖，我只是看起來比較有份量的藍色鯨魚娘！">反駁叫胖</button>
+          <button type="button" class="quick-chip" data-text="Hello everyone! I am Da Fei Yu, ready to speak anything you type.">英文測試</button>
+        </div>
+
+        <div class="action-row">
+          <button id="speak-btn" class="primary-btn" type="button" disabled>
+            <span aria-hidden="true">▶</span>
+            <span id="speak-btn-label">讓大肥魚說</span>
+          </button>
+          <button id="stop-btn" class="secondary-btn" type="button" disabled>
+            <span aria-hidden="true">■</span>
+            <span>停止</span>
+          </button>
+        </div>
+        <p class="helper-note" id="speech-hint">提示：按 Ctrl + Enter 也能立即讓大肥魚開口說話。</p>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>語音設定</h2>
+        </div>
+        <div class="control-group">
+          <label for="voice-select">發音語音（瀏覽器 TTS）</label>
+          <select id="voice-select">
+            <option value="">自動選擇中文語音</option>
+          </select>
+        </div>
+        <div class="sliders-grid">
+          <div class="control-group">
+            <div class="label-row">
+              <label for="rate-range">語速</label>
+              <output id="rate-output" for="rate-range">1.0×</output>
+            </div>
+            <input id="rate-range" type="range" min="0.7" max="1.4" step="0.05" value="1.0" />
+          </div>
+          <div class="control-group">
+            <div class="label-row">
+              <label for="pitch-range">音調</label>
+              <output id="pitch-output" for="pitch-range">1.10</output>
+            </div>
+            <input id="pitch-range" type="range" min="0.7" max="1.4" step="0.05" value="1.1" />
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>內建大肥魚語音包</h2>
+          <span class="sub-tag">即時音訊嘴型</span>
+        </div>
+        <div class="clip-grid" id="clip-grid" role="group" aria-label="內建大肥魚語音檔">
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/greet1.mp3" data-label="打招呼">打招呼</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/eat1.mp3" data-label="吃白米飯">吃白米飯</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/scene_rice_1.mp3" data-label="米飯劇場">米飯劇場</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/love1.mp3" data-label="撒嬌">撒嬌</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/sing1.mp3" data-label="唱歌">唱歌</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/cheer1.mp3" data-label="加油打氣">加油打氣</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/angry1.mp3" data-label="生氣氣">生氣氣</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/voice/basin1.mp3" data-label="頭頂鋼盆">頭頂鋼盆</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
