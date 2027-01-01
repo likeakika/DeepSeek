@@ -6,7 +6,7 @@
   <title>藍色大肥魚玩偶</title>
   <link rel="icon" type="image/webp" href="./resource/da-fei-yu.webp" />
   <meta name="description" content="藍色大肥魚 3D 互動玩偶，輸入文字或播放語音即可搭配肢體動作與嘴型同步。" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
   <script type="importmap">
     {
       "imports": {
@@ -36,12 +36,12 @@
   <main class="workspace">
     <section class="studio-col" aria-label="3D 角色舞台">
       <div class="studio" id="studio">
-        <canvas id="stage-canvas" aria-label="大肥魚 3D 模型畫面"></canvas>
+        <canvas id="stage-canvas" aria-label="藍色大肥魚 3D 模型畫面"></canvas>
 
         <div class="studio-top">
           <div class="status-pill" id="status-pill" role="status" aria-live="polite">
             <span class="status-dot" id="status-dot"></span>
-            <span id="status-text">正在載入大肥魚模型…</span>
+            <span id="status-text">正在載入藍色大肥魚模型…</span>
           </div>
           <div class="viseme-pill" id="viseme-pill" title="目前驅動的嘴型通道">
             <span class="viseme-label">嘴型</span>
@@ -73,22 +73,22 @@
       </div>
     </section>
 
-    <aside class="panel" aria-label="說話控制面板">
+    <aside class="panel" aria-label="互動控制面板">
       <div class="panel-section">
         <div class="section-head">
-          <h2>輸入台詞</h2>
+          <h2>輸入台詞（鯨魚娘音色配音）</h2>
           <span class="char-count" id="char-count">0 字</span>
         </div>
-        <label class="sr-only" for="speech-input">想讓大肥魚說的內容</label>
+        <label class="sr-only" for="speech-input">想讓藍色大肥魚說的內容</label>
         <textarea
           id="speech-input"
-          rows="4"
+          rows="3"
           maxlength="300"
-          placeholder="在這裡輸入想讓大肥魚說的話（支援中文與英文，會依語氣搭配手勢動作）…"
-        >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？</textarea>
+          placeholder="在這裡輸入台詞，大肥魚會依語氣搭配鯨魚娘原聲語音與手勢動作…"
+        >你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想跟我聊什麼呢？</textarea>
 
         <div class="quick-lines" role="group" aria-label="範例台詞">
-          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想讓我幫你念什麼呢？">揮手打招呼</button>
+          <button type="button" class="quick-chip" data-text="你好呀魚片！我是愛吃白米飯的藍色大肥魚，今天想跟我聊什麼呢？">揮手打招呼</button>
           <button type="button" class="quick-chip" data-text="白米飯最好吃了！再給我盛一碗熱騰騰的大白飯吧！">開心吃白飯</button>
           <button type="button" class="quick-chip" data-text="喂！我才不是胖，我只是看起來比較有份量的藍色鯨魚娘！">叉腰反駁</button>
           <button type="button" class="quick-chip" data-text="嗯……你昨天晚上幹什麼了？怎麼把自己搞得那麼累呢？">思考歪頭</button>
@@ -104,17 +104,32 @@
             <span>停止</span>
           </button>
         </div>
-        <p class="helper-note" id="speech-hint">提示：按 Ctrl + Enter 也能立即讓大肥魚開口說話並比劃動作。</p>
+        <p class="helper-note" id="speech-hint">已移除生硬的系統語音，全程使用鯨魚娘二創原聲搭配肢體動作。</p>
       </div>
 
       <div class="panel-section">
         <div class="section-head">
-          <h2>鯨魚娘二創音色試聽</h2>
+          <h2>手勢動作預覽</h2>
+          <span class="sub-tag">即時切換姿勢</span>
+        </div>
+        <div class="gesture-grid" id="gesture-grid" role="group" aria-label="選擇手勢動作">
+          <button type="button" class="gesture-btn" data-gesture="idle" aria-pressed="true">自然垂手</button>
+          <button type="button" class="gesture-btn" data-gesture="wave" aria-pressed="false">揮手打招呼</button>
+          <button type="button" class="gesture-btn" data-gesture="happy" aria-pressed="false">開心比劃</button>
+          <button type="button" class="gesture-btn" data-gesture="sassy" aria-pressed="false">叉腰傲嬌</button>
+          <button type="button" class="gesture-btn" data-gesture="think" aria-pressed="false">歪頭思考</button>
+          <button type="button" class="gesture-btn" data-gesture="explain" aria-pressed="false">對話手勢</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>鯨魚娘二創原聲</h2>
           <span class="sub-tag">慵懶屑感姐姐音</span>
         </div>
         <div class="clip-grid" id="clip-grid" role="group" aria-label="鯨魚娘開源語音">
-          <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/Breeze-xie-tease.wav" data-label="慵懶調侃（Breeze TTS 2）" data-gesture="sassy">慵懶調侃</button>
-          <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/Breeze-long-daily.wav" data-label="日常長句（Breeze TTS 2）" data-gesture="explain">日常長句</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/Breeze-xie-tease.wav" data-label="慵懶調侃（鯨魚娘）" data-gesture="sassy">慵懶調侃</button>
+          <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/Breeze-long-daily.wav" data-label="日常長句（鯨魚娘）" data-gesture="explain">日常長句</button>
           <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/05_408.wav" data-label="來來來，讓我抱一抱～" data-gesture="happy">讓我抱一抱</button>
           <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/05_690.wav" data-label="出去跟誰鬼混了？" data-gesture="sassy">跟誰鬼混了</button>
           <button type="button" class="clip-btn" data-src="./resource/audio/jingjing/06_1218.wav" data-label="你作為主人照顧一下我的感受不是很合理嗎？" data-gesture="sassy">照顧我感受</button>
@@ -134,37 +149,9 @@
           <a href="https://github.com/mynya/jingjing-voice" target="_blank" rel="noopener">mynya/jingjing-voice</a>（僅供非商業使用）
         </p>
       </div>
-
-      <div class="panel-section">
-        <div class="section-head">
-          <h2>瀏覽器 TTS 設定</h2>
-        </div>
-        <div class="control-group">
-          <label for="voice-select">發音語音（系統內建）</label>
-          <select id="voice-select">
-            <option value="">自動選擇中文語音</option>
-          </select>
-        </div>
-        <div class="sliders-grid">
-          <div class="control-group">
-            <div class="label-row">
-              <label for="rate-range">語速</label>
-              <output id="rate-output" for="rate-range">1.0×</output>
-            </div>
-            <input id="rate-range" type="range" min="0.7" max="1.4" step="0.05" value="1.0" />
-          </div>
-          <div class="control-group">
-            <div class="label-row">
-              <label for="pitch-range">音調</label>
-              <output id="pitch-output" for="pitch-range">1.15</output>
-            </div>
-            <input id="pitch-range" type="range" min="0.7" max="1.4" step="0.05" value="1.15" />
-          </div>
-        </div>
-      </div>
     </aside>
   </main>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

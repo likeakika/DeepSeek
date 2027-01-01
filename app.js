@@ -5,9 +5,7 @@ import {
   createCharacterAnimator,
   createDaFeiYuMouth,
   detectGestureFromText,
-  estimateSpeechSeconds,
-  tokenizeSyllables,
-} from './lip-sync.js';
+} from './lip-sync.js?v=3';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -27,19 +25,15 @@ const speakBtnLabel = document.getElementById('speak-btn-label');
 const stopBtn = document.getElementById('stop-btn');
 const speechHint = document.getElementById('speech-hint');
 
-const voiceSelect = document.getElementById('voice-select');
-const rateRange = document.getElementById('rate-range');
-const rateOutput = document.getElementById('rate-output');
-const pitchRange = document.getElementById('pitch-range');
-const pitchOutput = document.getElementById('pitch-output');
 const bgmToggle = document.getElementById('bgm-toggle');
 const viewButtons = [...document.querySelectorAll('.view-tools button')];
 const quickChips = [...document.querySelectorAll('.quick-chip')];
 const clipButtons = [...document.querySelectorAll('.clip-btn')];
+const gestureButtons = [...document.querySelectorAll('.gesture-btn')];
 const audioUpload = document.getElementById('audio-upload');
 
 // ---------------------------------------------------------------------------
-// 1. Three.js Studio Scene (Yoga2-style lighting + RoomEnvironment)
+// 1. Three.js Studio Scene
 // ---------------------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 const glCtx = renderer.getContext();
@@ -56,7 +50,6 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 
-// Studio IBL environment
 try {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -66,7 +59,7 @@ try {
   // Fallback safely if PMREM is unavailable
 }
 
-// Yoga2 three-point studio lights
+// Three-point studio lights
 const hemiLight = new THREE.HemisphereLight(0xfdfbf5, 0x8b95a5, 0.25);
 const keyLight = new THREE.DirectionalLight(0xfff8f2, 4.6);
 keyLight.position.set(-0.6, 5.0, 1.8);
@@ -92,7 +85,6 @@ rimLight.position.set(1.2, 3.2, -4.0);
 
 scene.add(hemiLight, keyLight, fillLight, rimLight);
 
-// Soft contact shadow floor
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(40, 40),
   new THREE.ShadowMaterial({ opacity: 0.22 })
@@ -102,20 +94,20 @@ floor.position.y = -0.004;
 floor.receiveShadow = true;
 scene.add(floor);
 
-// Subtle studio pedestal ring under feet
-const ringGeo = new THREE.RingGeometry(0.42, 0.45, 64);
-const ringMat = new THREE.MeshBasicMaterial({
-  color: 0x9bb8d8,
-  transparent: true,
-  opacity: 0.35,
-  side: THREE.DoubleSide,
-});
-const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+const ringMesh = new THREE.Mesh(
+  new THREE.RingGeometry(0.42, 0.45, 64),
+  new THREE.MeshBasicMaterial({
+    color: 0x9bb8d8,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+  })
+);
 ringMesh.rotation.x = -Math.PI / 2;
 ringMesh.position.y = 0.001;
 scene.add(ringMesh);
 
-// Camera & lightweight Yoga2-style orbit controller
+// Camera & smooth orbit controller
 const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
 
 const VIEW_PRESETS = {
@@ -159,7 +151,6 @@ for (const btn of viewButtons) {
   btn.addEventListener('click', () => setViewPreset(btn.dataset.view));
 }
 
-// Pointer drag orbit + wheel zoom
 let dragging = false;
 let lastX = 0;
 let lastY = 0;
@@ -204,17 +195,24 @@ window.addEventListener('resize', resize);
 resize();
 
 // ---------------------------------------------------------------------------
-// 2. Load da-fei-yu.glb
+// 2. Load da-fei-yu.glb & Immediately Lower Arms from T-Pose
 // ---------------------------------------------------------------------------
 let mouthCtrl = null;
 let lifeCtrl = null;
 let modelReady = false;
+let previewGesture = 'idle'; // 'idle' or manual pose preview
 
 function setStatus(state, text) {
   statusText.textContent = text;
   statusDot.classList.remove('ready', 'speaking');
   if (state === 'ready') statusDot.classList.add('ready');
   if (state === 'speaking') statusDot.classList.add('speaking');
+}
+
+function updateGestureButtons(activeName) {
+  for (const btn of gestureButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.gesture === activeName));
+  }
 }
 
 const loader = new GLTFLoader();
@@ -229,7 +227,6 @@ loader.load(
       }
     });
 
-    // Center horizontally on Hips (so WhaleTail doesn't push her forward) and ground feet at y = 0
     model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
     const hips = model.getObjectByName('Hips');
@@ -242,7 +239,6 @@ loader.load(
 
     scene.add(model);
 
-    // Calibrate camera presets based on actual head & body height
     const groundedBox = new THREE.Box3().setFromObject(model);
     const height = groundedBox.max.y - groundedBox.min.y;
     const headObj = model.getObjectByName('Head');
@@ -260,12 +256,13 @@ loader.load(
 
     mouthCtrl = createDaFeiYuMouth(model);
     lifeCtrl = createCharacterAnimator(model, THREE);
-    lifeCtrl.update(performance.now() / 1000, 1.0, false, 0, 0);
+    // Immediately snap arms down from T-pose into natural relaxed standing pose
+    lifeCtrl.update(performance.now() / 1000, 10.0, false, 0, 0);
     modelReady = true;
 
     loadingOverlay.classList.add('hidden');
     speakBtn.disabled = false;
-    setStatus('ready', '大肥魚已就緒，輸入文字就能說話');
+    setStatus('ready', '藍色大肥魚已就緒，輸入文字或點選語音就能互動');
   },
   (xhr) => {
     if (xhr.total > 0) {
@@ -275,21 +272,38 @@ loader.load(
   },
   (err) => {
     console.error('Failed to load da-fei-yu.glb:', err);
-    loadingLabel.textContent = '模型載入失敗，請確認以 HTTP 伺服器開啟本頁。';
+    loadingLabel.textContent = '模型載入失敗，請重新整理頁面。';
     setStatus('idle', '模型載入失敗');
   }
 );
 
 // ---------------------------------------------------------------------------
-// 3. Speech Engine (Web Speech API + Fallback Timer + Built-in MP3 Analyser)
+// 3. Authentic 鯨魚娘 Audio Engine (Zero robotic system TTS)
 // ---------------------------------------------------------------------------
+const JINGJING_CLIPS = [
+  { src: './resource/audio/jingjing/05_408.wav', gesture: 'happy', match: /抱|撒嬌|親|想你|愛/ },
+  { src: './resource/audio/jingjing/05_690.wav', gesture: 'sassy', match: /鬼混|出去|去哪|跑去/ },
+  { src: './resource/audio/jingjing/06_1218.wav', gesture: 'sassy', match: /主人|照顧|感受|合理/ },
+  { src: './resource/audio/jingjing/07_434.wav', gesture: 'think', match: /昨天|晚上|累|熬夜|幹什麼|怎麼/ },
+  { src: './resource/audio/jingjing/07_1668.wav', gesture: 'think', match: /暈倒|休息|睡|晚安|早點/ },
+  { src: './resource/audio/jingjing/cheer.wav', gesture: 'happy', match: /加油|飯|吃|白米飯|開心|好耶|棒|喜歡|！|!/ },
+  { src: './resource/audio/jingjing/shy.wav', gesture: 'think', match: /害羞|不好意思|可愛|漂亮|臉紅/ },
+  { src: './resource/audio/jingjing/Breeze-xie-tease.wav', gesture: 'sassy', match: /胖|才不是|喂|哼|笨|肥魚|調侃/ },
+  { src: './resource/audio/jingjing/12_1247.wav', gesture: 'wave', match: /你好|嗨|哈囉|魚片|hello|hi\b/i },
+  { src: './resource/audio/jingjing/Breeze-long-daily.wav', gesture: 'explain', match: /.*/ },
+];
+
+function pickJingjingClip(text) {
+  const s = String(text || '').trim();
+  for (const item of JINGJING_CLIPS) {
+    if (item.match.test(s)) return item;
+  }
+  return JINGJING_CLIPS[JINGJING_CLIPS.length - 1];
+}
+
 const speechState = {
-  mode: 'idle', // 'idle' | 'tts' | 'clip'
+  mode: 'idle', // 'idle' | 'clip'
   startedAt: 0,
-  cues: [],
-  rate: 1.0,
-  fallbackTimer: null,
-  utterance: null,
   clipAudio: null,
   clipSource: null,
 };
@@ -327,19 +341,6 @@ function clearActiveClipButtons() {
 }
 
 function stopSpeaking() {
-  if (speechState.fallbackTimer) {
-    clearTimeout(speechState.fallbackTimer);
-    speechState.fallbackTimer = null;
-  }
-  if (speechState.utterance) {
-    speechState.utterance.onstart = null;
-    speechState.utterance.onend = null;
-    speechState.utterance.onerror = null;
-    speechState.utterance = null;
-  }
-  if (window.speechSynthesis) {
-    try { window.speechSynthesis.cancel(); } catch {}
-  }
   if (speechState.clipAudio) {
     speechState.clipAudio.pause();
     speechState.clipAudio.currentTime = 0;
@@ -347,172 +348,16 @@ function stopSpeaking() {
   }
   clearActiveClipButtons();
   speechState.mode = 'idle';
-  speechState.cues = [];
   hideBubble();
   stopBtn.disabled = true;
   speakBtnLabel.textContent = '讓大肥魚說';
-  if (modelReady) setStatus('ready', '大肥魚已就緒，輸入文字就能說話');
+  updateGestureButtons(previewGesture);
+  if (modelReady) setStatus('ready', '藍色大肥魚已就緒，輸入文字或點選語音就能互動');
 }
 
-// Populate browser voices
-let availableVoices = [];
-
-function populateVoices() {
-  if (!window.speechSynthesis) return;
-  const voices = window.speechSynthesis.getVoices() || [];
-  availableVoices = voices;
-  const currentVal = voiceSelect.value;
-
-  voiceSelect.innerHTML = '';
-  const autoOpt = document.createElement('option');
-  autoOpt.value = '';
-  autoOpt.textContent = voices.length ? '自動選擇中文語音（推薦）' : '瀏覽器無內建語音（自動嘴型模擬）';
-  voiceSelect.appendChild(autoOpt);
-
-  const sorted = [...voices].sort((a, b) => {
-    const score = (v) => (/^zh-TW/i.test(v.lang) ? 3 : /^zh/i.test(v.lang) ? 2 : /^en/i.test(v.lang) ? 1 : 0);
-    return score(b) - score(a);
-  });
-
-  for (const v of sorted) {
-    const opt = document.createElement('option');
-    opt.value = v.name;
-    opt.textContent = `${v.name} (${v.lang})`;
-    voiceSelect.appendChild(opt);
-  }
-
-  const silentOpt = document.createElement('option');
-  silentOpt.value = '__silent__';
-  silentOpt.textContent = '純嘴型模擬（無聲）';
-  voiceSelect.appendChild(silentOpt);
-
-  if (currentVal) voiceSelect.value = currentVal;
-}
-
-if (window.speechSynthesis) {
-  populateVoices();
-  window.speechSynthesis.onvoiceschanged = populateVoices;
-}
-
-function pickBestVoice(text) {
-  if (voiceSelect.value === '__silent__') return null;
-  if (voiceSelect.value) {
-    return availableVoices.find((v) => v.name === voiceSelect.value) || null;
-  }
-  const hasZh = /[\u4e00-\u9fff]/.test(text);
-  if (hasZh) {
-    return (
-      availableVoices.find((v) => /^zh-TW/i.test(v.lang) && /female|hsiao|yating|meijia|ting|xiaoxiao/i.test(v.name)) ||
-      availableVoices.find((v) => /^zh-TW/i.test(v.lang)) ||
-      availableVoices.find((v) => /^zh/i.test(v.lang)) ||
-      null
-    );
-  }
-  return availableVoices.find((v) => /^en/i.test(v.lang)) || availableVoices[0] || null;
-}
-
-function speakText(rawText) {
-  const text = String(rawText || '').trim();
-  if (!text || !modelReady) return;
-  stopSpeaking();
-
-  const rate = parseFloat(rateRange.value) || 1.0;
-  const pitch = parseFloat(pitchRange.value) || 1.1;
-  const cues = tokenizeSyllables(text);
-  const estSec = estimateSpeechSeconds(text, rate);
-
-  speechState.mode = 'tts';
-  speechState.cues = cues;
-  speechState.rate = rate;
-  speechState.startedAt = performance.now() / 1000;
-  if (lifeCtrl) lifeCtrl.setGesture(detectGestureFromText(text));
-
-  showBubble(text);
-  stopBtn.disabled = false;
-  speakBtnLabel.textContent = '重新朗讀';
-  setStatus('speaking', '大肥魚正在說話…');
-
-  const silentMode = voiceSelect.value === '__silent__';
-  const canSpeak = !silentMode && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
-
-  if (!canSpeak) {
-    speechHint.textContent = '目前使用純嘴型同步模式（未啟用語音合成）。';
-    speechState.fallbackTimer = setTimeout(stopSpeaking, estSec * 1000);
-    return;
-  }
-
-  const utterance = new SpeechSynthesisUtterance(text);
-  speechState.utterance = utterance;
-  utterance.rate = rate;
-  utterance.pitch = pitch;
-  utterance.volume = 1;
-  utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-TW' : 'en-US';
-  const voice = pickBestVoice(text);
-  if (voice) utterance.voice = voice;
-
-  let started = false;
-  let startedAtMs = 0;
-  // Watchdog: if the browser lacks TTS voices or silently drops onstart/onend,
-  // keep lip-sync smoothly running for the estimated duration instead of freezing.
-  speechState.fallbackTimer = setTimeout(() => {
-    if (speechState.utterance !== utterance) return;
-    if (!started) {
-      speechHint.textContent = '此瀏覽器環境無可用語音引擎，已自動以文字節奏同步嘴型。';
-      speechState.fallbackTimer = setTimeout(stopSpeaking, Math.max(600, (estSec - 0.8) * 1000));
-    }
-  }, 850);
-
-  utterance.onstart = () => {
-    if (speechState.utterance !== utterance) return;
-    started = true;
-    startedAtMs = performance.now();
-    speechState.startedAt = startedAtMs / 1000;
-    speechHint.textContent = voice ? `使用語音：${voice.name}` : '正在以瀏覽器預設語音朗讀。';
-    if (speechState.fallbackTimer) clearTimeout(speechState.fallbackTimer);
-    // Safety upper bound in case browser misses onend (Yoga2 #768 pattern)
-    speechState.fallbackTimer = setTimeout(stopSpeaking, Math.max(3000, estSec * 2200));
-  };
-
-  utterance.onend = () => {
-    if (speechState.utterance !== utterance) return;
-    const elapsedMs = startedAtMs ? performance.now() - startedAtMs : 0;
-    // If TTS ended almost instantaneously on a real sentence (e.g., network voice unavailable),
-    // keep lip-sync running cleanly for the estimated sentence duration.
-    if (estSec > 1.0 && elapsedMs < 350) {
-      speechState.utterance = null;
-      speechHint.textContent = '瀏覽器語音未輸出聲音，已自動以文字節奏同步嘴型。';
-      if (speechState.fallbackTimer) clearTimeout(speechState.fallbackTimer);
-      speechState.fallbackTimer = setTimeout(stopSpeaking, estSec * 1000);
-      return;
-    }
-    stopSpeaking();
-  };
-
-  utterance.onerror = () => {
-    if (speechState.utterance !== utterance) return;
-    const elapsedMs = startedAtMs ? performance.now() - startedAtMs : 0;
-    if (!started || (estSec > 1.0 && elapsedMs < 350)) {
-      speechState.utterance = null;
-      speechHint.textContent = '語音合成無法啟動，已改用文字節奏同步嘴型。';
-      if (speechState.fallbackTimer) clearTimeout(speechState.fallbackTimer);
-      speechState.fallbackTimer = setTimeout(stopSpeaking, estSec * 1000);
-    } else {
-      stopSpeaking();
-    }
-  };
-
-  try {
-    window.speechSynthesis.resume?.();
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    speechState.fallbackTimer = setTimeout(stopSpeaking, estSec * 1000);
-  }
-}
-
-// Built-in or uploaded audio clip player with real-time Web Audio API lip-sync & gestures
 let uploadedObjectUrl = null;
 
-function playAudioClip(src, label, btnEl = null, gesture = 'explain') {
+function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain', statusLabel = null) {
   if (!modelReady) return;
   stopSpeaking();
 
@@ -522,7 +367,10 @@ function playAudioClip(src, label, btnEl = null, gesture = 'explain') {
   speechState.clipAudio = audio;
   speechState.mode = 'clip';
   speechState.startedAt = performance.now() / 1000;
-  if (lifeCtrl) lifeCtrl.setGesture(gesture || detectGestureFromText(label));
+
+  const activeGesture = gesture || detectGestureFromText(bubbleText);
+  if (lifeCtrl) lifeCtrl.setGesture(activeGesture);
+  updateGestureButtons(activeGesture);
 
   if (ctx && analyser) {
     try {
@@ -531,14 +379,15 @@ function playAudioClip(src, label, btnEl = null, gesture = 'explain') {
       analyser.connect(ctx.destination);
       speechState.clipSource = source;
     } catch {
-      // Fallback: play audio directly
+      // Play audio directly if already connected
     }
   }
 
   if (btnEl) btnEl.classList.add('active');
-  showBubble(label);
+  showBubble(bubbleText);
   stopBtn.disabled = false;
-  setStatus('speaking', `正在播放：${label}`);
+  speakBtnLabel.textContent = '再說一次';
+  setStatus('speaking', statusLabel || '大肥魚正在說話…');
 
   audio.addEventListener('ended', () => {
     if (speechState.clipAudio === audio) stopSpeaking();
@@ -547,9 +396,18 @@ function playAudioClip(src, label, btnEl = null, gesture = 'explain') {
     if (speechState.clipAudio === audio) stopSpeaking();
   });
   audio.play().catch(() => {
-    speechHint.textContent = '瀏覽器阻擋了音訊播放，請再點一次按鈕。';
+    speechHint.textContent = '瀏覽器阻擋了自動播音，請再點一次按鈕。';
     stopSpeaking();
   });
+}
+
+function speakWithJingjingVoice(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text || !modelReady) return;
+  const clip = pickJingjingClip(text);
+  const gesture = detectGestureFromText(text) || clip.gesture;
+  speechHint.textContent = '已依台詞語氣搭配鯨魚娘原聲與手勢動作。';
+  playAudioClip(clip.src, text, null, gesture, '大肥魚正在說話…');
 }
 
 // Background Music Toggle
@@ -578,13 +436,13 @@ function updateCharCount() {
 speechInput.addEventListener('input', updateCharCount);
 updateCharCount();
 
-speakBtn.addEventListener('click', () => speakText(speechInput.value));
+speakBtn.addEventListener('click', () => speakWithJingjingVoice(speechInput.value));
 stopBtn.addEventListener('click', stopSpeaking);
 
 speechInput.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
-    speakText(speechInput.value);
+    speakWithJingjingVoice(speechInput.value);
   }
 });
 
@@ -592,13 +450,30 @@ for (const chip of quickChips) {
   chip.addEventListener('click', () => {
     speechInput.value = chip.dataset.text || '';
     updateCharCount();
-    speakText(speechInput.value);
+    speakWithJingjingVoice(speechInput.value);
   });
 }
 
 for (const btn of clipButtons) {
   btn.addEventListener('click', () => {
-    playAudioClip(btn.dataset.src, btn.dataset.label, btn, btn.dataset.gesture || 'explain');
+    playAudioClip(
+      btn.dataset.src,
+      btn.dataset.label,
+      btn,
+      btn.dataset.gesture || 'explain',
+      `正在播放：${btn.textContent.trim()}`
+    );
+  });
+}
+
+for (const btn of gestureButtons) {
+  btn.addEventListener('click', () => {
+    const g = btn.dataset.gesture || 'idle';
+    previewGesture = g;
+    updateGestureButtons(g);
+    if (lifeCtrl && g !== 'idle') {
+      lifeCtrl.setGesture(g);
+    }
   });
 }
 
@@ -608,18 +483,10 @@ if (audioUpload) {
     if (!file) return;
     if (uploadedObjectUrl) URL.revokeObjectURL(uploadedObjectUrl);
     uploadedObjectUrl = URL.createObjectURL(file);
-    playAudioClip(uploadedObjectUrl, `🎵 ${file.name}`, null, 'explain');
+    playAudioClip(uploadedObjectUrl, `🎵 ${file.name}`, null, 'explain', `正在播放：${file.name}`);
     audioUpload.value = '';
   });
 }
-
-rateRange.addEventListener('input', () => {
-  rateOutput.textContent = `${parseFloat(rateRange.value).toFixed(2).replace(/0$/, '')}×`;
-});
-
-pitchRange.addEventListener('input', () => {
-  pitchOutput.textContent = parseFloat(pitchRange.value).toFixed(2);
-});
 
 // ---------------------------------------------------------------------------
 // 5. Animation Loop
@@ -640,7 +507,6 @@ function readAudioRms() {
 
 function animate(tsMs = performance.now()) {
   requestAnimationFrame(animate);
-  // Pace software WebGL renderers to ~20 fps so the browser main thread stays responsive
   if (isSoftwareGpu && tsMs - lastRenderMs < 50) return;
   lastRenderMs = tsMs;
 
@@ -651,17 +517,15 @@ function animate(tsMs = performance.now()) {
   applyCamera(dt);
 
   const isSpeaking = speechState.mode !== 'idle';
-  const elapsed = isSpeaking ? Math.max(0, now - speechState.startedAt) : 0;
+  const elapsed = isSpeaking ? Math.max(0, now - speechState.startedAt) : now;
   let audioRms = 0;
 
   if (mouthCtrl) {
-    if (speechState.mode === 'tts') {
-      mouthCtrl.updateFromText(true, elapsed, speechState.cues, speechState.rate, dt);
-    } else if (speechState.mode === 'clip') {
+    if (isSpeaking) {
       audioRms = readAudioRms();
       mouthCtrl.updateFromAudioLevel(true, audioRms, elapsed, dt);
     } else {
-      mouthCtrl.updateFromText(false, 0, [], 1, dt);
+      mouthCtrl.updateFromAudioLevel(false, 0, 0, dt);
     }
     if (visemeNow.textContent !== mouthCtrl.label) {
       visemeNow.textContent = mouthCtrl.label;
@@ -669,8 +533,9 @@ function animate(tsMs = performance.now()) {
   }
 
   if (lifeCtrl) {
-    const energy = speechState.mode === 'clip' ? Math.min(1, audioRms * 5.2 + 0.35) : 0.85;
-    lifeCtrl.update(now, dt, isSpeaking, elapsed, energy);
+    const showGesture = isSpeaking || previewGesture !== 'idle';
+    const energy = isSpeaking ? Math.min(1, audioRms * 5.2 + 0.35) : 0.72;
+    lifeCtrl.update(now, dt, showGesture, elapsed, energy);
   }
 
   renderer.render(scene, camera);
