@@ -6,7 +6,7 @@ import {
   createDaFeiYuMouth,
   detectGestureFromText,
   tokenizeSyllables,
-} from './lip-sync.js?v=10';
+} from './lip-sync.js?v=11';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -18,6 +18,11 @@ const statusText = document.getElementById('status-text');
 const visemeNow = document.getElementById('viseme-now');
 const speechBubble = document.getElementById('speech-bubble');
 const speechBubbleText = document.getElementById('speech-bubble-text');
+
+const modeTabTts = document.getElementById('mode-tab-tts');
+const modeTabQa = document.getElementById('mode-tab-qa');
+const modeTtsView = document.getElementById('mode-tts-view');
+const modeQaView = document.getElementById('mode-qa-view');
 
 const tabBreeze = document.getElementById('tab-breeze');
 const tabKokoro = document.getElementById('tab-kokoro');
@@ -47,9 +52,31 @@ const speakBtnLabel = document.getElementById('speak-btn-label');
 const stopBtn = document.getElementById('stop-btn');
 const speechHint = document.getElementById('speech-hint');
 
+const gemmaBadge = document.getElementById('gemma-badge');
+const gemmaDetail = document.getElementById('gemma-detail');
+const gemmaProgressTrack = document.getElementById('gemma-progress-track');
+const gemmaProgressFill = document.getElementById('gemma-progress-fill');
+const gemmaModelSelect = document.getElementById('gemma-model-select');
+const gemmaLoadBtn = document.getElementById('gemma-load-btn');
+const gemmaUnloadBtn = document.getElementById('gemma-unload-btn');
+const gemmaFileInput = document.getElementById('gemma-file-input');
+const gemmaAutospeak = document.getElementById('gemma-autospeak');
+const qaVoiceStatus = document.getElementById('qa-voice-status');
+const qaVoiceSwitchBtn = document.getElementById('qa-voice-switch-btn');
+const qaMessages = document.getElementById('qa-messages');
+const qaClearBtn = document.getElementById('qa-clear-btn');
+const qaQuickChips = [...document.querySelectorAll('#mode-qa-view .qa-quick-chip')];
+const qaInput = document.getElementById('qa-input');
+const qaMicBtn = document.getElementById('qa-mic-btn');
+const qaMicLabel = document.getElementById('qa-mic-label');
+const qaAskBtn = document.getElementById('qa-ask-btn');
+const qaAskLabel = document.getElementById('qa-ask-label');
+const qaStopBtn = document.getElementById('qa-stop-btn');
+const qaHint = document.getElementById('qa-hint');
+
 const bgmToggle = document.getElementById('bgm-toggle');
 const viewButtons = [...document.querySelectorAll('.view-tools button')];
-const quickChips = [...document.querySelectorAll('.quick-chip')];
+const quickChips = [...document.querySelectorAll('#mode-tts-view .quick-chip')];
 const clipButtons = [...document.querySelectorAll('.clip-btn')];
 const gestureButtons = [...document.querySelectorAll('.gesture-btn')];
 const audioUpload = document.getElementById('audio-upload');
@@ -221,10 +248,25 @@ let mouthCtrl = null;
 let lifeCtrl = null;
 let modelReady = false;
 let previewGesture = 'idle';
+let activeMode = 'tts'; // 'tts' | 'qa'
 let activeEngine = 'breeze'; // 'breeze' | 'kokoro'
 let breezeConnected = false;
 let breezeProbed = false;
 let kokoroStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
+
+let gemmaWorker = null;
+let gemmaStatus = 'idle'; // 'idle' | 'probing' | 'unsupported' | 'loading' | 'ready' | 'error'
+let gemmaWebGpuSupported = null;
+let gemmaCachedIds = [];
+let gemmaLoadedModelId = null;
+let gemmaLoadedLabel = '';
+let gemmaGenerating = false;
+let gemmaAskReqId = 0;
+let gemmaHistory = [];
+let activeQaBotMsg = null;
+let speechRec = null;
+let micListening = false;
+const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
 function setStatus(state, text) {
   statusText.textContent = text;
@@ -239,7 +281,20 @@ function updateGestureButtons(activeName) {
   }
 }
 
+function canSpeakWithActiveVoice() {
+  return modelReady && (activeEngine === 'kokoro' || breezeConnected);
+}
+
 function getReadyStatusText() {
+  if (activeMode === 'qa') {
+    if (gemmaStatus === 'ready') {
+      return `藍色大肥魚已就緒（${gemmaLoadedLabel || 'Gemma 4'} 本地問答模式）`;
+    }
+    if (gemmaStatus === 'unsupported') {
+      return '模型已就緒（此環境不支援 WebGPU，無法載入 Gemma 4）';
+    }
+    return '模型已就緒（請載入 Gemma 4 開始本地問答）';
+  }
   if (activeEngine === 'breeze' && !breezeConnected) {
     return '模型已就緒（尚未偵測到本機語音，發音按鍵已停用）';
   }
@@ -251,14 +306,14 @@ function syncSpeakControlsState() {
   breezeVoiceSelect.disabled = !breezeConnected;
   breezeStyleSelect.disabled = !breezeConnected;
 
-  const canSpeak = modelReady && (!isBreeze || breezeConnected);
+  const canSpeak = canSpeakWithActiveVoice();
   speakBtn.disabled = !canSpeak;
   for (const chip of quickChips) {
     chip.disabled = !canSpeak;
   }
 
   if (speechState.mode === 'idle') {
-    if (modelReady) {
+    if (modelReady && !gemmaGenerating) {
       setStatus('ready', getReadyStatusText());
     }
     if (isBreeze) {
@@ -276,6 +331,9 @@ function syncSpeakControlsState() {
           : '已切換至瀏覽器 AI (Kokoro)：首次發音會下載本地中文語音模型並快取，免安裝、零 Token。';
     }
   }
+
+  syncQaVoiceBar();
+  syncQaControlsState();
 }
 
 function setActiveEngine(engine) {
@@ -488,11 +546,14 @@ function stopSpeaking() {
   clearActiveClipButtons();
   speechState.mode = 'idle';
   speechState.chunkCues = [];
-  hideBubble();
+  if (!gemmaGenerating) {
+    hideBubble();
+    updateGestureButtons(previewGesture);
+    if (modelReady) setStatus('ready', getReadyStatusText());
+  }
   stopBtn.disabled = true;
   speakBtnLabel.textContent = '讓大肥魚說';
-  updateGestureButtons(previewGesture);
-  if (modelReady) setStatus('ready', getReadyStatusText());
+  syncQaControlsState();
 }
 
 async function playNextAiChunk() {
@@ -715,6 +776,7 @@ async function speakWithBreeze(rawText) {
 
   showBubble(text);
   stopBtn.disabled = false;
+  qaStopBtn.disabled = false;
   speakBtnLabel.textContent = '重新生成';
   setStatus('speaking', '正在呼叫本機 Breeze 大肥魚語音…');
 
@@ -860,7 +922,7 @@ function setAiBadge(kind, badgeText, detailText, progressPct = null) {
 
 function ensureKokoroWorker() {
   if (kokoroWorker) return kokoroWorker;
-  kokoroWorker = new Worker('./kokoro-worker.js?v=10', { type: 'module' });
+  kokoroWorker = new Worker('./kokoro-worker.js?v=11', { type: 'module' });
   kokoroWorker.addEventListener('message', (e) => {
     const msg = e.data || {};
 
@@ -972,6 +1034,7 @@ function speakWithKokoro(rawText) {
 
   showBubble(text);
   stopBtn.disabled = false;
+  qaStopBtn.disabled = false;
   speakBtnLabel.textContent = '重新生成';
   setStatus(
     'speaking',
@@ -1043,6 +1106,7 @@ async function playAudioClip(src, bubbleText, btnEl = null, gesture = 'explain',
   if (btnEl) btnEl.classList.add('active');
   showBubble(bubbleText);
   stopBtn.disabled = false;
+  qaStopBtn.disabled = false;
   setStatus('speaking', statusLabel || '正在播放預錄語音…');
 
   audio.addEventListener('ended', () => {
@@ -1138,10 +1202,598 @@ if (audioUpload) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// 7b. Gemma 4 Browser-Local Q&A + Voice Chat (LiteRT-LM WebGPU)
+// ---------------------------------------------------------------------------
+function setGemmaBadge(kind, badgeText, detailText, progressPct = null) {
+  gemmaBadge.textContent = badgeText;
+  gemmaBadge.classList.remove('loading', 'ready', 'error');
+  if (kind) gemmaBadge.classList.add(kind);
+  if (detailText) gemmaDetail.textContent = detailText;
+  if (progressPct === null) {
+    gemmaProgressTrack.hidden = true;
+  } else {
+    gemmaProgressTrack.hidden = false;
+    gemmaProgressFill.style.width = `${Math.max(2, Math.min(100, progressPct))}%`;
+  }
+}
+
+function cleanTextForSpeech(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[`*_#~>\[\]]/g, '')
+    .replace(/^\s*[-•\d]+[.)、]\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function syncQaVoiceBar() {
+  if (!qaVoiceStatus || !qaVoiceSwitchBtn) return;
+  if (activeEngine === 'breeze') {
+    if (breezeConnected) {
+      qaVoiceStatus.textContent = '朗讀聲音：🐟 本機 Breeze（已連線）';
+      qaVoiceSwitchBtn.textContent = '切換瀏覽器 AI 聲音';
+    } else if (!breezeProbed) {
+      qaVoiceStatus.textContent = '朗讀聲音：正在偵測本機 Breeze…';
+      qaVoiceSwitchBtn.textContent = '切換瀏覽器 AI 聲音';
+    } else {
+      qaVoiceStatus.textContent = '朗讀聲音：🐟 本機 Breeze 未啟動（僅顯示文字）';
+      qaVoiceSwitchBtn.textContent = '改用瀏覽器 AI 聲音';
+    }
+  } else {
+    qaVoiceStatus.textContent =
+      kokoroStatus === 'ready'
+        ? '朗讀聲音：🌐 瀏覽器 AI (Kokoro · 已就緒)'
+        : '朗讀聲音：🌐 瀏覽器 AI (Kokoro)';
+    qaVoiceSwitchBtn.textContent = '改回本機 Breeze';
+  }
+
+  const canSpeak = canSpeakWithActiveVoice();
+  for (const btn of qaMessages.querySelectorAll('.qa-replay-btn')) {
+    btn.disabled = !canSpeak;
+  }
+}
+
+function syncQaControlsState({ preserveHint = false } = {}) {
+  const isReady = gemmaStatus === 'ready';
+  const isLoading = gemmaStatus === 'loading';
+  const isUnsupported = gemmaStatus === 'unsupported';
+  const selectedId = gemmaModelSelect.value;
+  const isSelectedLoaded = isReady && gemmaLoadedModelId === selectedId;
+  const isSelectedCached = gemmaCachedIds.includes(selectedId);
+
+  gemmaModelSelect.disabled = isLoading || gemmaGenerating || isUnsupported;
+
+  gemmaLoadBtn.classList.remove('accent-btn', 'danger-btn');
+  if (isLoading) {
+    gemmaLoadBtn.textContent = '取消下載';
+    gemmaLoadBtn.disabled = false;
+    gemmaLoadBtn.classList.add('danger-btn');
+  } else if (isUnsupported) {
+    gemmaLoadBtn.textContent = '不支援 WebGPU';
+    gemmaLoadBtn.disabled = true;
+  } else if (isSelectedLoaded) {
+    gemmaLoadBtn.textContent = '已載入';
+    gemmaLoadBtn.disabled = true;
+  } else {
+    gemmaLoadBtn.textContent = isSelectedCached ? '從快取載入' : '下載並載入';
+    gemmaLoadBtn.disabled = gemmaGenerating;
+    gemmaLoadBtn.classList.add('accent-btn');
+  }
+
+  gemmaUnloadBtn.hidden = !isReady;
+  gemmaUnloadBtn.disabled = gemmaGenerating;
+
+  const canAsk = isReady && !gemmaGenerating;
+  qaAskBtn.disabled = !canAsk;
+  qaAskLabel.textContent = gemmaGenerating ? '思考中…' : '送出提問';
+  for (const chip of qaQuickChips) {
+    chip.disabled = !canAsk;
+  }
+
+  qaMicBtn.disabled = !SpeechRecognitionCtor || !canAsk;
+  if (!SpeechRecognitionCtor) {
+    qaMicBtn.title = '此瀏覽器不支援語音辨識，請改用桌面版 Chrome / Edge 或直接輸入文字';
+  } else if (!isReady) {
+    qaMicBtn.title = '請先載入 Gemma 4 模型後即可使用語音提問';
+  } else {
+    qaMicBtn.title = micListening ? '點擊停止聆聽' : '點擊用麥克風語音提問';
+  }
+
+  qaStopBtn.disabled = !gemmaGenerating && !micListening && speechState.mode === 'idle';
+  qaClearBtn.disabled = gemmaGenerating;
+
+  if (!preserveHint && !gemmaGenerating && !micListening) {
+    if (isUnsupported) {
+      qaHint.textContent = '此環境缺少 WebGPU (shader-f16)，無法於瀏覽器執行 Gemma 4；建議改用桌面版 Chrome / Edge 並開啟硬體加速。';
+    } else if (isLoading) {
+      qaHint.textContent = '正在下載並初始化本地模型（首次會自動快取於瀏覽器，之後開啟免重載）…';
+    } else if (isReady) {
+      if (gemmaAutospeak.checked && canSpeakWithActiveVoice()) {
+        qaHint.textContent = `${gemmaLoadedLabel} 已就緒！直接打字或按「🎤 語音提問」，回答完大肥魚會自動唸出來。`;
+      } else if (!gemmaAutospeak.checked) {
+        qaHint.textContent = `${gemmaLoadedLabel} 已就緒（目前為純文字回答，勾選「回答後自動唸出」即可對嘴發音）。`;
+      } else {
+        qaHint.textContent = `${gemmaLoadedLabel} 已就緒！本機 Breeze 未啟動，將先顯示文字回答；點上方「改用瀏覽器 AI 聲音」即可自動朗讀。`;
+      }
+    } else if (gemmaStatus !== 'error') {
+      qaHint.textContent = isSelectedCached
+        ? '偵測到瀏覽器已快取此模型，點上方「從快取載入」即可快速啟動；未載入前發問按鍵會暫時停用。'
+        : '請先點上方「下載並載入」啟動本地模型（首次下載後會快取在瀏覽器）；未載入前發問按鍵會暫時停用。';
+    }
+  }
+}
+
+function setActiveMode(mode) {
+  activeMode = mode === 'qa' ? 'qa' : 'tts';
+  modeTabTts.setAttribute('aria-selected', String(activeMode === 'tts'));
+  modeTabQa.setAttribute('aria-selected', String(activeMode === 'qa'));
+  modeTtsView.hidden = activeMode !== 'tts';
+  modeQaView.hidden = activeMode !== 'qa';
+
+  if (activeMode === 'qa') {
+    if (gemmaWebGpuSupported === null && gemmaStatus === 'idle') {
+      probeGemmaEnvironment();
+    }
+  } else {
+    stopMicListening();
+  }
+
+  if (modelReady && speechState.mode === 'idle' && !gemmaGenerating) {
+    setStatus('ready', getReadyStatusText());
+  }
+  syncQaVoiceBar();
+  syncQaControlsState();
+}
+
+modeTabTts.addEventListener('click', () => setActiveMode('tts'));
+modeTabQa.addEventListener('click', () => setActiveMode('qa'));
+
+function appendQaMessage(role, text, { streaming = false, replayable = false } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = `qa-msg ${role === 'user' ? 'qa-msg-user' : 'qa-msg-bot'}${streaming ? ' qa-msg-streaming' : ''}`;
+
+  const head = document.createElement('div');
+  head.className = 'qa-msg-head';
+
+  const roleEl = document.createElement('span');
+  roleEl.className = 'qa-msg-role';
+  roleEl.textContent = role === 'user' ? '你' : '藍色大肥魚';
+  head.appendChild(roleEl);
+
+  let replayBtn = null;
+  if (role === 'assistant') {
+    replayBtn = document.createElement('button');
+    replayBtn.type = 'button';
+    replayBtn.className = 'qa-replay-btn';
+    replayBtn.textContent = '🔊 朗讀';
+    replayBtn.hidden = !replayable;
+    replayBtn.disabled = !canSpeakWithActiveVoice();
+    replayBtn.addEventListener('click', () => {
+      const spoken = cleanTextForSpeech(bodyEl.textContent);
+      if (spoken) speakCurrentInput(spoken);
+    });
+    head.appendChild(replayBtn);
+  }
+
+  const bodyEl = document.createElement('p');
+  bodyEl.className = 'qa-msg-body';
+  bodyEl.textContent = text;
+
+  wrap.appendChild(head);
+  wrap.appendChild(bodyEl);
+  qaMessages.appendChild(wrap);
+  qaMessages.scrollTop = qaMessages.scrollHeight;
+  return { wrap, bodyEl, replayBtn };
+}
+
+function resetQaMessages() {
+  gemmaHistory = [];
+  qaMessages.innerHTML = '';
+  appendQaMessage(
+    'assistant',
+    gemmaStatus === 'ready'
+      ? `對話已清除！目前使用 ${gemmaLoadedLabel}，直接打字或按麥克風問我問題吧～`
+      : '你好呀魚片！點上方「下載並載入」啟動本地 Gemma 4 後，就能直接打字或按麥克風問我任何問題囉～'
+  );
+}
+
+function ensureGemmaWorker() {
+  if (gemmaWorker) return gemmaWorker;
+  gemmaWorker = new Worker('./gemma-worker.js?v=11', { type: 'module' });
+
+  gemmaWorker.addEventListener('message', (e) => {
+    const msg = e.data || {};
+
+    if (msg.type === 'probe-result') {
+      gemmaWebGpuSupported = Boolean(msg.supported);
+      gemmaCachedIds = Array.isArray(msg.cachedIds) ? msg.cachedIds : [];
+      if (!msg.supported) {
+        gemmaStatus = 'unsupported';
+        setGemmaBadge('error', '不支援', msg.reason || '此瀏覽器不支援 WebGPU (shader-f16)', null);
+      } else if (gemmaStatus === 'probing' || gemmaStatus === 'idle') {
+        gemmaStatus = msg.loadedModelId ? 'ready' : 'idle';
+        if (msg.loadedModelId) {
+          gemmaLoadedModelId = msg.loadedModelId;
+          gemmaLoadedLabel = msg.loadedModelLabel || msg.loadedModelId;
+          setGemmaBadge('ready', 'AI 就緒', `${gemmaLoadedLabel} 已在 WebGPU 就緒`, null);
+        } else if (gemmaCachedIds.includes(gemmaModelSelect.value)) {
+          setGemmaBadge('ready', '已快取', '瀏覽器已快取此模型，點「從快取載入」即可快速啟動', null);
+        } else {
+          setGemmaBadge('', 'WebGPU 就緒', '瀏覽器支援 WebGPU，點「下載並載入」即可本機執行 Gemma 4', null);
+        }
+      }
+      syncQaControlsState();
+      return;
+    }
+
+    if (msg.type === 'progress') {
+      gemmaStatus = 'loading';
+      const pct = Math.round(msg.progress || 0);
+      const badgeLabel = msg.phase === 'cache' ? `讀取 ${pct}%` : msg.phase === 'sdk' ? '初始化' : `下載 ${pct}%`;
+      setGemmaBadge('loading', badgeLabel, msg.detail || '正在載入本地模型…', pct);
+      syncQaControlsState();
+      return;
+    }
+
+    if (msg.type === 'ready') {
+      gemmaStatus = 'ready';
+      gemmaLoadedModelId = msg.modelId;
+      gemmaLoadedLabel = msg.label || msg.modelId;
+      if (msg.modelId && !gemmaCachedIds.includes(msg.modelId) && !String(msg.modelId).startsWith('local:')) {
+        gemmaCachedIds.push(msg.modelId);
+      }
+      setGemmaBadge('ready', 'AI 就緒', `${gemmaLoadedLabel} 已在瀏覽器 WebGPU 就緒（零 Token）`, null);
+      if (modelReady && speechState.mode === 'idle') {
+        setStatus('ready', getReadyStatusText());
+      }
+      syncQaControlsState();
+      return;
+    }
+
+    if (msg.type === 'cancelled-load') {
+      gemmaStatus = 'idle';
+      setGemmaBadge('', '已取消', '已取消模型載入，隨時可再點「下載並載入」', null);
+      syncQaControlsState();
+      return;
+    }
+
+    if (msg.type === 'unloaded') {
+      gemmaStatus = 'idle';
+      gemmaLoadedModelId = null;
+      gemmaLoadedLabel = '';
+      gemmaGenerating = false;
+      setGemmaBadge('', '已卸載', '已釋放顯示卡記憶體，可重新載入或切換其他模型', null);
+      if (modelReady && speechState.mode === 'idle') {
+        setStatus('ready', getReadyStatusText());
+      }
+      syncQaControlsState();
+      return;
+    }
+
+    if (msg.type === 'token') {
+      if (msg.requestId !== gemmaAskReqId || !activeQaBotMsg) return;
+      activeQaBotMsg.bodyEl.textContent = msg.text;
+      qaMessages.scrollTop = qaMessages.scrollHeight;
+      showBubble(msg.text);
+      return;
+    }
+
+    if (msg.type === 'reply') {
+      if (msg.requestId !== gemmaAskReqId) return;
+      gemmaGenerating = false;
+      const finalText = String(msg.text || '').trim();
+      const question = activeQaBotMsg?.question || '';
+
+      if (activeQaBotMsg) {
+        activeQaBotMsg.wrap.classList.remove('qa-msg-streaming');
+        activeQaBotMsg.bodyEl.textContent = finalText;
+        if (activeQaBotMsg.replayBtn) {
+          activeQaBotMsg.replayBtn.hidden = false;
+          activeQaBotMsg.replayBtn.disabled = !canSpeakWithActiveVoice();
+        }
+        activeQaBotMsg = null;
+      }
+
+      if (question && finalText) {
+        gemmaHistory.push({ role: 'user', content: question });
+        gemmaHistory.push({ role: 'assistant', content: finalText });
+        if (gemmaHistory.length > 12) gemmaHistory = gemmaHistory.slice(-12);
+      }
+
+      const replyGesture = detectGestureFromText(finalText);
+      if (lifeCtrl) lifeCtrl.setGesture(replyGesture);
+      updateGestureButtons(replyGesture);
+      showBubble(finalText);
+
+      const secStr = Number.isFinite(msg.elapsedSec) ? `${msg.elapsedSec.toFixed(1)} 秒` : '';
+      const speakable = cleanTextForSpeech(finalText);
+      if (gemmaAutospeak.checked && speakable && canSpeakWithActiveVoice()) {
+        qaHint.textContent = `${gemmaLoadedLabel} 回覆完成${secStr ? `（${secStr}）` : ''}，大肥魚正在為你唸出來…`;
+        speakCurrentInput(speakable);
+      } else {
+        if (modelReady) setStatus('ready', getReadyStatusText());
+        qaHint.textContent = `${gemmaLoadedLabel} 回覆完成${secStr ? `（${secStr}）` : ''}${
+          gemmaAutospeak.checked && !canSpeakWithActiveVoice() ? '（本機 Breeze 未啟動，點上方「改用瀏覽器 AI 聲音」即可自動朗讀）' : ''
+        }`;
+      }
+      syncQaControlsState({ preserveHint: true });
+      return;
+    }
+
+    if (msg.type === 'cancelled') {
+      if (msg.requestId !== gemmaAskReqId) return;
+      gemmaGenerating = false;
+      if (activeQaBotMsg) {
+        activeQaBotMsg.wrap.classList.remove('qa-msg-streaming');
+        if (!activeQaBotMsg.bodyEl.textContent || activeQaBotMsg.bodyEl.textContent === '正在思考…') {
+          activeQaBotMsg.bodyEl.textContent = '（已停止生成）';
+        }
+        activeQaBotMsg = null;
+      }
+      if (speechState.mode === 'idle') {
+        hideBubble();
+        if (modelReady) setStatus('ready', getReadyStatusText());
+      }
+      qaHint.textContent = '已停止這次回答。';
+      syncQaControlsState({ preserveHint: true });
+      return;
+    }
+
+    if (msg.type === 'error') {
+      if (msg.stage === 'ask') {
+        if (msg.requestId && msg.requestId !== gemmaAskReqId) return;
+        gemmaGenerating = false;
+        if (activeQaBotMsg) {
+          activeQaBotMsg.wrap.classList.remove('qa-msg-streaming');
+          activeQaBotMsg.bodyEl.textContent = msg.error || '回答失敗，請再試一次。';
+          activeQaBotMsg = null;
+        }
+        qaHint.textContent = msg.error || '生成回答時發生錯誤。';
+        if (modelReady && speechState.mode === 'idle') setStatus('ready', getReadyStatusText());
+        syncQaControlsState({ preserveHint: true });
+      } else {
+        gemmaStatus = msg.stage === 'gpu' ? 'unsupported' : 'error';
+        setGemmaBadge('error', msg.stage === 'gpu' ? '不支援' : '載入失敗', msg.error || '模型載入失敗', null);
+        qaHint.textContent = msg.error || '模型載入失敗，可改選輕量的 Qwen3.5 0.8B 再試一次。';
+        syncQaControlsState({ preserveHint: true });
+      }
+    }
+  });
+
+  gemmaWorker.addEventListener('error', (err) => {
+    const detail = err?.message || 'Gemma Worker 執行失敗';
+    console.error('[gemma-worker] error event:', err);
+    gemmaGenerating = false;
+    gemmaStatus = 'error';
+    setGemmaBadge('error', '引擎錯誤', detail, null);
+    qaHint.textContent = detail;
+    syncQaControlsState({ preserveHint: true });
+  });
+
+  return gemmaWorker;
+}
+
+function probeGemmaEnvironment() {
+  gemmaStatus = 'probing';
+  setGemmaBadge('loading', '偵測 GPU', '正在檢查瀏覽器 WebGPU 與已快取模型…', null);
+  syncQaControlsState();
+  const worker = ensureGemmaWorker();
+  worker.postMessage({ type: 'probe' });
+}
+
+function loadGemmaModel(localFile = null) {
+  if (gemmaStatus === 'loading' || gemmaGenerating) return;
+  gemmaStatus = 'loading';
+  setGemmaBadge('loading', '準備中', localFile ? `正在載入 ${localFile.name}…` : '正在準備載入模型…', 3);
+  syncQaControlsState();
+  const worker = ensureGemmaWorker();
+  worker.postMessage({
+    type: 'load',
+    modelId: gemmaModelSelect.value || 'gemma-4-e2b',
+    localFile: localFile || null,
+  });
+}
+
+function askGemma(rawQuestion) {
+  const question = String(rawQuestion || '').trim();
+  if (!question || gemmaStatus !== 'ready' || gemmaGenerating) return;
+
+  stopMicListening();
+  unlockAudioContext();
+  stopSpeaking();
+
+  const reqId = ++gemmaAskReqId;
+  gemmaGenerating = true;
+
+  appendQaMessage('user', question);
+  const botMsg = appendQaMessage('assistant', '正在思考…', { streaming: true, replayable: false });
+  botMsg.question = question;
+  activeQaBotMsg = botMsg;
+
+  qaInput.value = '';
+  if (lifeCtrl) lifeCtrl.setGesture('think');
+  updateGestureButtons('think');
+  showBubble('嗯…讓我想一下喔…');
+  setStatus('speaking', `大肥魚正在用 ${gemmaLoadedLabel || 'Gemma 4'} 思考回答…`);
+  qaHint.textContent = `正在使用 ${gemmaLoadedLabel || 'Gemma 4'} 本機生成回答…`;
+  syncQaControlsState({ preserveHint: true });
+
+  const worker = ensureGemmaWorker();
+  worker.postMessage({
+    type: 'ask',
+    requestId: reqId,
+    question,
+    history: gemmaHistory,
+  });
+}
+
+function stopGemmaAndSpeech() {
+  stopMicListening();
+  if (gemmaGenerating && gemmaWorker) {
+    gemmaWorker.postMessage({ type: 'cancel-ask', requestId: gemmaAskReqId });
+  }
+  stopSpeaking();
+}
+
+function stopMicListening() {
+  if (!micListening && !speechRec) return;
+  micListening = false;
+  if (speechRec) {
+    try { speechRec.abort(); } catch {}
+    speechRec = null;
+  }
+  qaMicBtn.setAttribute('aria-pressed', 'false');
+  qaMicLabel.textContent = '語音提問';
+  syncQaControlsState({ preserveHint: true });
+}
+
+function startMicListening() {
+  if (!SpeechRecognitionCtor || gemmaStatus !== 'ready' || gemmaGenerating) return;
+  if (micListening) {
+    stopMicListening();
+    return;
+  }
+
+  unlockAudioContext();
+  stopSpeaking();
+
+  const rec = new SpeechRecognitionCtor();
+  rec.lang = 'zh-TW';
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+  speechRec = rec;
+  micListening = true;
+
+  qaMicBtn.setAttribute('aria-pressed', 'true');
+  qaMicLabel.textContent = '聆聽中…';
+  qaHint.textContent = '請對著麥克風說出你的問題，說完會自動送給 Gemma 4 回答…';
+  syncQaControlsState({ preserveHint: true });
+
+  let finalText = '';
+
+  rec.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const piece = event.results[i][0]?.transcript || '';
+      if (event.results[i].isFinal) {
+        finalText += piece;
+      } else {
+        interim += piece;
+      }
+    }
+    qaInput.value = (finalText + interim).trim();
+  };
+
+  rec.onerror = (event) => {
+    const code = event?.error || '';
+    if (code === 'aborted') return;
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      qaHint.textContent = '瀏覽器尚未允許麥克風權限，請在網址列允許麥克風後再試。';
+    } else if (code === 'no-speech') {
+      qaHint.textContent = '沒有聽到聲音，請靠近麥克風再點一次「🎤 語音提問」。';
+    } else {
+      qaHint.textContent = `語音辨識發生錯誤（${code || '未知錯誤'}），也可以直接打字提問。`;
+    }
+  };
+
+  rec.onend = () => {
+    if (speechRec !== rec) return;
+    speechRec = null;
+    micListening = false;
+    qaMicBtn.setAttribute('aria-pressed', 'false');
+    qaMicLabel.textContent = '語音提問';
+    const captured = (finalText || qaInput.value).trim();
+    syncQaControlsState({ preserveHint: true });
+    if (captured && gemmaStatus === 'ready' && !gemmaGenerating) {
+      askGemma(captured);
+    }
+  };
+
+  try {
+    rec.start();
+  } catch {
+    stopMicListening();
+    qaHint.textContent = '無法啟動麥克風，請確認瀏覽器麥克風權限。';
+  }
+}
+
+gemmaModelSelect.addEventListener('change', () => {
+  if (gemmaStatus !== 'loading' && gemmaStatus !== 'unsupported') {
+    if (gemmaLoadedModelId === gemmaModelSelect.value) {
+      setGemmaBadge('ready', 'AI 就緒', `${gemmaLoadedLabel} 已在瀏覽器 WebGPU 就緒（零 Token）`, null);
+    } else if (gemmaCachedIds.includes(gemmaModelSelect.value)) {
+      setGemmaBadge('ready', '已快取', '瀏覽器已快取此模型，點「從快取載入」即可切換', null);
+    } else if (gemmaStatus !== 'ready') {
+      setGemmaBadge('', '尚未載入', '點擊「下載並載入」將模型快取於瀏覽器本機執行', null);
+    }
+  }
+  syncQaControlsState();
+});
+
+gemmaLoadBtn.addEventListener('click', () => {
+  if (gemmaStatus === 'loading') {
+    gemmaWorker?.postMessage({ type: 'cancel-load' });
+    return;
+  }
+  loadGemmaModel(null);
+});
+
+gemmaUnloadBtn.addEventListener('click', () => {
+  if (gemmaGenerating) return;
+  gemmaWorker?.postMessage({ type: 'unload' });
+});
+
+gemmaFileInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  gemmaFileInput.value = '';
+  loadGemmaModel(file);
+});
+
+gemmaAutospeak.addEventListener('change', () => syncQaControlsState());
+
+qaVoiceSwitchBtn.addEventListener('click', () => {
+  if (activeEngine === 'breeze') {
+    setActiveEngine('kokoro');
+  } else {
+    setActiveEngine('breeze');
+    checkBreezeHealth({ autoSwitch: false, silent: false });
+  }
+});
+
+qaClearBtn.addEventListener('click', () => {
+  if (gemmaGenerating) return;
+  resetQaMessages();
+});
+
+for (const chip of qaQuickChips) {
+  chip.addEventListener('click', () => {
+    const q = chip.dataset.question || '';
+    if (!q) return;
+    qaInput.value = q;
+    askGemma(q);
+  });
+}
+
+qaAskBtn.addEventListener('click', () => askGemma(qaInput.value));
+qaStopBtn.addEventListener('click', stopGemmaAndSpeech);
+qaMicBtn.addEventListener('click', startMicListening);
+
+qaInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    askGemma(qaInput.value);
+  }
+});
+
 // Default to Local Breeze engine and probe immediately so buttons stay disabled when Breeze is absent
 const startupParams = new URLSearchParams(window.location.search);
 const initialEngine = startupParams.get('engine') === 'kokoro' ? 'kokoro' : 'breeze';
+const initialMode = startupParams.get('mode') === 'qa' ? 'qa' : 'tts';
 setActiveEngine(initialEngine);
+setActiveMode(initialMode);
 checkBreezeHealth({ autoSwitch: false, silent: initialEngine !== 'breeze' });
 
 // ---------------------------------------------------------------------------
@@ -1208,8 +1860,8 @@ function animate(tsMs = performance.now()) {
   }
 
   if (lifeCtrl) {
-    const showGesture = isAudioPlaying || previewGesture !== 'idle';
-    const energy = isAudioPlaying ? Math.min(1, audioRms * 5.4 + 0.4) : 0.78;
+    const showGesture = isAudioPlaying || gemmaGenerating || previewGesture !== 'idle';
+    const energy = isAudioPlaying ? Math.min(1, audioRms * 5.4 + 0.4) : gemmaGenerating ? 0.65 : 0.78;
     lifeCtrl.update(now, dt, showGesture, elapsed, energy);
   }
 
