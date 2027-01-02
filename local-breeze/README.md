@@ -20,7 +20,7 @@ chmod +x local-breeze/start-linux.sh
 ## 如何在 3D 玩偶網頁中切換？
 - 只要本機 `127.0.0.1:8080` 正在執行，開啟 https://likeakika.github.io/DeepSeek/ 時網頁會**自動偵測並切換**到「**🐟 本機大肥魚 (Breeze)**」模式。
 - 也可以手動點「偵測連線」，並自由切換 15 種 `.breeze` 音色與 5 種語氣演繹指令（例如「慵懶傲嬌（大肥魚）」、「開心活潑」、「溫柔撒嬌」）。
-- 若平常不想開本機服務，切回「**🌐 瀏覽器 AI (Kokoro)**」即可免安裝直接發音。
+- 若平常不想開本機服務，切回「**🔊 系統原生 TTS**」即可免安裝直接發音。
 
 ## 授權說明
 - 本啟動腳本與 `resource/breeze-voices/` 15 個 `.breeze` 音色檔（源自 [aotianlong041-creator/caiji12138](https://github.com/aotianlong041-creator/caiji12138)）：**MIT License**

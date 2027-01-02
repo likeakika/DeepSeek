@@ -6,7 +6,7 @@ import {
   createDaFeiYuMouth,
   detectGestureFromText,
   tokenizeSyllables,
-} from './lip-sync.js?v=12';
+} from './lip-sync.js?v=13';
 
 // DOM references
 const studioEl = document.getElementById('studio');
@@ -26,11 +26,8 @@ const modeQaView = document.getElementById('mode-qa-view');
 
 const tabBreeze = document.getElementById('tab-breeze');
 const tabNative = document.getElementById('tab-native');
-const tabKokoro = document.getElementById('tab-kokoro');
 const engineBreezePanel = document.getElementById('engine-breeze-panel');
 const engineNativePanel = document.getElementById('engine-native-panel');
-const engineKokoroPanel = document.getElementById('engine-kokoro-panel');
-const kokoroVoiceControls = document.getElementById('kokoro-voice-controls');
 
 const nativeBadge = document.getElementById('native-badge');
 const nativeDetail = document.getElementById('native-detail');
@@ -46,14 +43,6 @@ const breezeUrlInput = document.getElementById('breeze-url');
 const breezeCheckBtn = document.getElementById('breeze-check-btn');
 const breezeVoiceSelect = document.getElementById('breeze-voice-select');
 const breezeStyleSelect = document.getElementById('breeze-style-select');
-
-const aiBadge = document.getElementById('ai-badge');
-const aiDetail = document.getElementById('ai-detail');
-const aiProgressTrack = document.getElementById('ai-progress-track');
-const aiProgressFill = document.getElementById('ai-progress-fill');
-const aiVoiceSelect = document.getElementById('ai-voice-select');
-const speedRange = document.getElementById('speed-range');
-const speedOutput = document.getElementById('speed-output');
 
 const speechInput = document.getElementById('speech-input');
 const charCount = document.getElementById('char-count');
@@ -258,10 +247,9 @@ let lifeCtrl = null;
 let modelReady = false;
 let previewGesture = 'idle';
 let activeMode = 'tts'; // 'tts' | 'qa'
-let activeEngine = 'breeze'; // 'breeze' | 'native' | 'kokoro'
+let activeEngine = 'breeze'; // 'breeze' | 'native'
 let breezeConnected = false;
 let breezeProbed = false;
-let kokoroStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
 
 const nativeTtsSupported =
   typeof window !== 'undefined' &&
@@ -300,8 +288,7 @@ function updateGestureButtons(activeName) {
 function canSpeakWithActiveVoice() {
   if (!modelReady) return false;
   if (activeEngine === 'breeze') return breezeConnected;
-  if (activeEngine === 'native') return nativeTtsSupported;
-  return true;
+  return nativeTtsSupported;
 }
 
 function getReadyStatusText() {
@@ -346,17 +333,12 @@ function syncSpeakControlsState() {
       } else if (breezeConnected) {
         speechHint.textContent = '已連線本機 Breeze 大肥魚語音服務，輸入任何文字就能用大肥魚原聲發音！';
       } else {
-        speechHint.textContent = '未偵測到本機 Breeze 語音服務，發音按鍵已停用。請先啟動本機腳本後點「偵測連線」，或切換至「🔊 系統原生 TTS」／「🌐 Kokoro AI」。';
+        speechHint.textContent = '未偵測到本機 Breeze 語音服務，發音按鍵已停用。請先啟動本機腳本後點「偵測連線」，或切換至「🔊 系統原生 TTS」。';
       }
-    } else if (activeEngine === 'native') {
+    } else {
       speechHint.textContent = nativeTtsSupported
         ? '系統原生 TTS（零下載、零延遲、零 Token）：直接呼叫裝置內建中文語音發聲，並同步驅動 3D 嘴型與手勢。'
-        : '此瀏覽器不支援系統原生 SpeechSynthesis 語音引擎，請切換至其他語音引擎。';
-    } else {
-      speechHint.textContent =
-        kokoroStatus === 'ready'
-          ? '瀏覽器本地 AI 語音（Kokoro）已就緒，輸入任何句子都能即時合成發音。'
-          : '已切換至瀏覽器 AI (Kokoro)：首次發音會下載本地中文語音模型並快取，免安裝、零 Token。';
+        : '此瀏覽器不支援系統原生 SpeechSynthesis 語音引擎，請改用本機 Breeze 服務。';
     }
   }
 
@@ -365,14 +347,11 @@ function syncSpeakControlsState() {
 }
 
 function setActiveEngine(engine) {
-  activeEngine = engine === 'breeze' || engine === 'native' || engine === 'kokoro' ? engine : 'breeze';
+  activeEngine = engine === 'native' ? 'native' : 'breeze';
   tabBreeze.setAttribute('aria-selected', String(activeEngine === 'breeze'));
   tabNative.setAttribute('aria-selected', String(activeEngine === 'native'));
-  tabKokoro.setAttribute('aria-selected', String(activeEngine === 'kokoro'));
   engineBreezePanel.hidden = activeEngine !== 'breeze';
   engineNativePanel.hidden = activeEngine !== 'native';
-  engineKokoroPanel.hidden = activeEngine !== 'kokoro';
-  kokoroVoiceControls.hidden = activeEngine !== 'kokoro';
   if (qaVoiceSelect) qaVoiceSelect.value = activeEngine;
   if (activeEngine === 'native') refreshNativeVoices();
   syncSpeakControlsState();
@@ -383,7 +362,6 @@ tabBreeze.addEventListener('click', () => {
   checkBreezeHealth({ autoSwitch: false, silent: false });
 });
 tabNative.addEventListener('click', () => setActiveEngine('native'));
-tabKokoro.addEventListener('click', () => setActiveEngine('kokoro'));
 
 const loader = new GLTFLoader();
 loader.load(
@@ -431,7 +409,6 @@ loader.load(
 
     loadingOverlay.classList.add('hidden');
     syncSpeakControlsState();
-    maybeAutoWarmCachedModel();
   },
   (xhr) => {
     if (xhr.total > 0) {
@@ -561,9 +538,6 @@ function clearNativeTtsTimers() {
 
 function stopSpeaking() {
   speechState.requestId += 1;
-  if (kokoroWorker) {
-    kokoroWorker.postMessage({ type: 'stop', requestId: speechState.requestId });
-  }
   if (speechState.breezeAbort) {
     try { speechState.breezeAbort.abort(); } catch {}
     speechState.breezeAbort = null;
@@ -647,10 +621,7 @@ async function playNextAiChunk() {
   if (!speechState.startedAt) speechState.startedAt = speechState.chunkStartedAt;
 
   showBubble(speechState.aiFullText);
-  setStatus(
-    'speaking',
-    entry.engine === 'breeze' ? '大肥魚正在用本機 Breeze 原聲說話…' : '大肥魚正在用本地 AI 語音說話…'
-  );
+  setStatus('speaking', '大肥魚正在用本機 Breeze 原聲說話…');
   if (Number.isFinite(entry.peak)) {
     speechHint.textContent = `已合成 ${speechState.chunkDuration.toFixed(1)} 秒中文語音（音量峰值 ${Math.round(entry.peak * 100)}%）`;
   }
@@ -964,162 +935,12 @@ async function speakWithBreeze(rawText) {
     setBreezeBadge('error', '連線失敗', '找不到本機 Breeze 服務（請確認已啟動並加 --cors）');
     stopSpeaking();
     syncSpeakControlsState();
-    speechHint.textContent = `無法連線本機 Breeze（${err?.message || '網路錯誤'}）。發音按鍵已停用，請啟動本機腳本後點「偵測連線」，或切換至「🌐 瀏覽器 AI (Kokoro)」。`;
+    speechHint.textContent = `無法連線本機 Breeze（${err?.message || '網路錯誤'}）。發音按鍵已停用，請啟動本機腳本後點「偵測連線」，或切換至「🔊 系統原生 TTS」。`;
   }
 }
 
 // ---------------------------------------------------------------------------
-// 5. Browser-Local Kokoro AI TTS Engine (Web Worker)
-// ---------------------------------------------------------------------------
-let kokoroWorker = null;
-
-function setAiBadge(kind, badgeText, detailText, progressPct = null) {
-  aiBadge.textContent = badgeText;
-  aiBadge.classList.remove('loading', 'ready', 'error');
-  if (kind) aiBadge.classList.add(kind);
-  if (detailText) aiDetail.textContent = detailText;
-  if (progressPct === null) {
-    aiProgressTrack.hidden = true;
-  } else {
-    aiProgressTrack.hidden = false;
-    aiProgressFill.style.width = `${Math.max(2, Math.min(100, progressPct))}%`;
-  }
-}
-
-function ensureKokoroWorker() {
-  if (kokoroWorker) return kokoroWorker;
-  kokoroWorker = new Worker('./kokoro-worker.js?v=12', { type: 'module' });
-  kokoroWorker.addEventListener('message', (e) => {
-    const msg = e.data || {};
-
-    if (msg.status === 'loading') {
-      kokoroStatus = 'loading';
-      setAiBadge('loading', '載入中', msg.message || '正在載入 Kokoro AI 模型…', 5);
-      return;
-    }
-
-    if (msg.status === 'progress') {
-      kokoroStatus = 'loading';
-      const pct = Math.round(msg.progress || 0);
-      const mbStr =
-        msg.total > 1024 * 1024
-          ? ` (${(msg.loaded / 1048576).toFixed(1)} / ${(msg.total / 1048576).toFixed(1)} MB)`
-          : '';
-      setAiBadge('loading', `下載 ${pct}%`, `首次載入 Kokoro 模型${mbStr}，完成後會快取於瀏覽器`, pct);
-      if (speechState.mode === 'ai-loading') {
-        setStatus('speaking', `正在下載本地 AI 語音模型… ${pct}%`);
-      }
-      return;
-    }
-
-    if (msg.status === 'ready') {
-      kokoroStatus = 'ready';
-      const tag = `${String(msg.device || 'wasm').toUpperCase()} · ${msg.dtype || 'fp16'}`;
-      setAiBadge('ready', 'AI 就緒', `Kokoro 中文語音已就緒（${tag}，完全免費）`, null);
-      if (activeEngine === 'kokoro') {
-        speechHint.textContent = `本地 AI 語音引擎已就緒（${tag}），輸入任何句子都能即時合成發音。`;
-      }
-      syncQaVoiceBar();
-      return;
-    }
-
-    if (msg.status === 'chunk') {
-      if (msg.requestId !== speechState.requestId) return;
-      speechState.aiQueue.push({
-        samples: new Float32Array(msg.samples),
-        sampleRate: msg.sampleRate || 24000,
-        text: msg.text || speechState.aiFullText,
-        peak: msg.peak,
-        rms: msg.rms,
-        engine: 'kokoro',
-      });
-      playNextAiChunk();
-      return;
-    }
-
-    if (msg.status === 'complete') {
-      if (msg.requestId !== speechState.requestId) return;
-      speechState.aiDoneGenerating = true;
-      if (!speechState.aiSource && !speechState.aiFallbackAudio && speechState.aiQueue.length === 0) {
-        stopSpeaking();
-      }
-      return;
-    }
-
-    if (msg.status === 'error') {
-      if (msg.requestId && msg.requestId !== speechState.requestId) return;
-      kokoroStatus = 'error';
-      setAiBadge('error', '載入失敗', msg.error || 'AI 語音引擎錯誤', null);
-      speechHint.textContent = msg.error || '本地 AI 語音合成失敗，請再試一次或改播預錄原聲。';
-      stopSpeaking();
-    }
-  });
-
-  kokoroWorker.addEventListener('error', (err) => {
-    kokoroStatus = 'error';
-    const detail = err?.message || err?.filename || 'Worker 載入或執行失敗';
-    console.error('[kokoro-worker] error event:', err);
-    setAiBadge('error', '引擎錯誤', detail, null);
-    speechHint.textContent = detail;
-    stopSpeaking();
-  });
-
-  return kokoroWorker;
-}
-
-async function maybeAutoWarmCachedModel() {
-  if (typeof caches === 'undefined') return;
-  try {
-    const cache = await caches.open('transformers-cache');
-    const keys = await cache.keys();
-    const hasKokoro = keys.some((req) => req.url.includes('Kokoro-82M-v1.1-zh-ONNX'));
-    if (hasKokoro) {
-      const worker = ensureKokoroWorker();
-      worker.postMessage({ type: 'init' });
-    }
-  } catch {
-    // Ignore cache inspection errors
-  }
-}
-
-function speakWithKokoro(rawText) {
-  const text = String(rawText || '').trim();
-  if (!text || !modelReady) return;
-
-  unlockAudioContext();
-  stopSpeaking();
-
-  const reqId = ++speechState.requestId;
-  speechState.mode = 'ai-loading';
-  speechState.aiFullText = text;
-  speechState.aiDoneGenerating = false;
-  speechState.startedAt = 0;
-
-  const gesture = detectGestureFromText(text);
-  if (lifeCtrl) lifeCtrl.setGesture(gesture);
-  updateGestureButtons(gesture);
-
-  showBubble(text);
-  stopBtn.disabled = false;
-  qaStopBtn.disabled = false;
-  speakBtnLabel.textContent = '重新生成';
-  setStatus(
-    'speaking',
-    kokoroStatus === 'ready' ? '正在以本地 AI 合成語音…' : '首次啟動：正在下載本地 AI 中文語音模型…'
-  );
-
-  const worker = ensureKokoroWorker();
-  worker.postMessage({
-    type: 'generate',
-    requestId: reqId,
-    text,
-    voice: aiVoiceSelect.value || 'zf_001',
-    speed: parseFloat(speedRange.value) || 1.05,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 5b. System Native TTS Engine (Yoga2-style window.speechSynthesis)
+// 5. System Native TTS Engine (Yoga2-style window.speechSynthesis)
 // ---------------------------------------------------------------------------
 const PREFERRED_ZH_FEMALE_RE = /HsiaoChen|HsiaoYu|Mei-?Jia|Yating|Hanhan|Xiaoxiao|Ting-?Ting|Sin-?Ji|Google 國語|國語（臺灣）|Chinese \(Taiwan\)/i;
 
@@ -1328,8 +1149,8 @@ function speakWithNativeTts(rawText, { unsaidRetry = 0 } = {}) {
       code === 'not-allowed'
         ? '瀏覽器暫時阻擋聲音輸出，請再點一次按鈕。'
         : code === 'language-unavailable' || code === 'voice-unavailable'
-          ? '裝置尚未安裝對應中文語音包，可改切換「🌐 Kokoro AI」發聲。'
-          : `系統原生 TTS 播放失敗（${code}），可改切換「🌐 Kokoro AI」或再試一次。`;
+          ? '裝置尚未安裝對應中文語音包，請於系統設定安裝中文語音或改用本機 Breeze 服務。'
+          : `系統原生 TTS 播放失敗（${code}），請再試一次或改用本機 Breeze 服務。`;
     speechHint.textContent = friendly;
     if (activeMode === 'qa') qaHint.textContent = friendly;
     stopSpeaking();
@@ -1341,7 +1162,7 @@ function speakWithNativeTts(rawText, { unsaidRetry = 0 } = {}) {
       window.speechSynthesis.resume();
       window.speechSynthesis.speak(utterance);
     } catch {
-      speechHint.textContent = '無法啟動系統原生 TTS，請改用其他語音引擎。';
+      speechHint.textContent = '無法啟動系統原生 TTS，請改用本機 Breeze 服務。';
       stopSpeaking();
     }
   };
@@ -1382,14 +1203,12 @@ function speakCurrentInput(rawText) {
       return;
     }
     speakWithBreeze(rawText);
-  } else if (activeEngine === 'native') {
+  } else {
     if (!nativeTtsSupported) {
       syncSpeakControlsState();
       return;
     }
     speakWithNativeTts(rawText);
-  } else {
-    speakWithKokoro(rawText);
   }
 }
 
@@ -1485,10 +1304,6 @@ speechInput.addEventListener('keydown', (e) => {
   }
 });
 
-speedRange.addEventListener('input', () => {
-  speedOutput.textContent = `${parseFloat(speedRange.value).toFixed(2).replace(/0$/, '')}×`;
-});
-
 for (const chip of quickChips) {
   chip.addEventListener('click', () => {
     speechInput.value = chip.dataset.text || '';
@@ -1560,7 +1375,6 @@ function syncQaVoiceBar() {
   if (!qaVoiceSelect) return;
   const optBreeze = qaVoiceSelect.querySelector('option[value="breeze"]');
   const optNative = qaVoiceSelect.querySelector('option[value="native"]');
-  const optKokoro = qaVoiceSelect.querySelector('option[value="kokoro"]');
 
   if (optBreeze) {
     optBreeze.textContent = breezeConnected
@@ -1573,12 +1387,6 @@ function syncQaVoiceBar() {
     optNative.textContent = nativeTtsSupported
       ? '🔊 系統原生 TTS（零下載 · 即時發音）'
       : '🔊 系統原生 TTS（此瀏覽器不支援）';
-  }
-  if (optKokoro) {
-    optKokoro.textContent =
-      kokoroStatus === 'ready'
-        ? '🌐 瀏覽器 AI (Kokoro · 已就緒)'
-        : '🌐 瀏覽器 AI (Kokoro)';
   }
   if (qaVoiceSelect.value !== activeEngine) {
     qaVoiceSelect.value = activeEngine;
@@ -1650,7 +1458,7 @@ function syncQaControlsState({ preserveHint = false } = {}) {
       } else if (!gemmaAutospeak.checked) {
         qaHint.textContent = `${gemmaLoadedLabel} 已就緒（目前為純文字回答，勾選「回答後自動唸出」即可對嘴發音）。`;
       } else {
-        qaHint.textContent = `${gemmaLoadedLabel} 已就緒！本機 Breeze 未啟動，將先顯示文字回答；可在上方「朗讀聲音」改選「🔊 系統原生 TTS」或「🌐 Kokoro」即時朗讀。`;
+        qaHint.textContent = `${gemmaLoadedLabel} 已就緒！本機 Breeze 未啟動，將先顯示文字回答；可在上方「朗讀聲音」改選「🔊 系統原生 TTS」即時朗讀。`;
       }
     } else if (gemmaStatus !== 'error') {
       qaHint.textContent = isSelectedCached
@@ -1736,7 +1544,7 @@ function resetQaMessages() {
 
 function ensureGemmaWorker() {
   if (gemmaWorker) return gemmaWorker;
-  gemmaWorker = new Worker('./gemma-worker.js?v=12', { type: 'module' });
+  gemmaWorker = new Worker('./gemma-worker.js?v=13', { type: 'module' });
 
   gemmaWorker.addEventListener('message', (e) => {
     const msg = e.data || {};
@@ -1850,7 +1658,7 @@ function ensureGemmaWorker() {
       } else {
         if (modelReady) setStatus('ready', getReadyStatusText());
         qaHint.textContent = `${gemmaLoadedLabel} 回覆完成${secStr ? `（${secStr}）` : ''}${
-          gemmaAutospeak.checked && !canSpeakWithActiveVoice() ? '（本機 Breeze 未啟動，可在上方「朗讀聲音」改選「🔊 系統原生 TTS」或「🌐 Kokoro」即時唸出）' : ''
+          gemmaAutospeak.checked && !canSpeakWithActiveVoice() ? '（本機 Breeze 未啟動，可在上方「朗讀聲音」改選「🔊 系統原生 TTS」即時唸出）' : ''
         }`;
       }
       syncQaControlsState({ preserveHint: true });
@@ -2125,9 +1933,7 @@ qaInput.addEventListener('keydown', (e) => {
 
 // Default to Local Breeze engine and probe immediately so buttons stay disabled when Breeze is absent
 const startupParams = new URLSearchParams(window.location.search);
-const engineParam = startupParams.get('engine');
-const initialEngine =
-  engineParam === 'native' ? 'native' : engineParam === 'kokoro' ? 'kokoro' : 'breeze';
+const initialEngine = startupParams.get('engine') === 'native' ? 'native' : 'breeze';
 const initialMode = startupParams.get('mode') === 'qa' ? 'qa' : 'tts';
 setActiveEngine(initialEngine);
 setActiveMode(initialMode);
@@ -2170,7 +1976,7 @@ function animate(tsMs = performance.now()) {
     if (speechState.mode === 'ai-playing') {
       const chunkElapsed = Math.max(0, now - speechState.chunkStartedAt);
       if (speechState.aiFallbackAudio) {
-        mouthCtrl.updateFromText(true, chunkElapsed, speechState.chunkCues, parseFloat(speedRange.value) || 1.05, dt);
+        mouthCtrl.updateFromText(true, chunkElapsed, speechState.chunkCues, 1.05, dt);
       } else {
         audioRms = readAudioRms();
         mouthCtrl.updateFromAudioAndText(
